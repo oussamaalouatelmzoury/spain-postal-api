@@ -27,3 +27,15 @@ WHERE (t.province_id, t.town_id) IN (
 GROUP BY t.province_id, t.town_id, p.province_id
 ORDER BY t.name
 """
+
+SEARCH_TOWNS = TOWN_SELECT + """
+WHERE (norm(t.name) % norm($1)
+       OR norm(t.name) LIKE '%' || norm($1) || '%')
+  AND ($2::smallint IS NULL OR t.province_id = $2)
+GROUP BY t.province_id, t.town_id, p.province_id
+ORDER BY (norm(t.name) = norm($1)) DESC,
+         (norm(t.name) LIKE norm($1) || '%') DESC,
+         similarity(norm(t.name), norm($1)) DESC,
+         t.name
+LIMIT $3
+"""
