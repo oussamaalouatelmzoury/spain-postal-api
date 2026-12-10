@@ -38,3 +38,6 @@ CREATE OR REPLACE FUNCTION norm(text) RETURNS text
 
 CREATE INDEX IF NOT EXISTS towns_name_trgm_idx
   ON towns USING gin (norm(name) gin_trgm_ops);
+
+
+CREATE INDEX IF NOT EXISTS towns_geog_idx ON towns USING gist (geog);
