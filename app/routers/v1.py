@@ -1,0 +1,58 @@
+from typing import Annotated
+
+import asyncpg
+from fastapi import APIRouter, Depends, HTTPException, Path
+
+from app import db, queries
+from app.schemas import PostalCode, Province, Town
+
+router = APIRouter(prefix="/v1")
+
+
+async def get_conn():
+    async with db.pool.acquire() as conn:
+        yield conn
+
+
+Conn = Annotated[asyncpg.Connection, Depends(get_conn)]
+
+
+def to_town(r: asyncpg.Record) -> dict:
+    return {
+        "name": r["name"],
+        "ine_code": r["ine_code"],
+        "province": {"id": r["province_id"], "name": r["province_name"]},
+        "lat": r["lat"],
+        "lon": r["lon"],
+        "postal_codes": list(r["postal_codes"]),
+    }
+
+
+@router.get("/provinces", response_model=list[Province], tags=["provinces"])
+async def list_provinces(conn: Conn):
+    rows = await conn.fetch(queries.PROVINCES)
+    return [{"id": r["province_id"], "name": r["name"]} for r in rows]
+
+
+@router.get("/provinces/{province_id}/towns", response_model=list[Town], tags=["provinces"])
+async def towns_in_province(conn: Conn, province_id: Annotated[int, Path(ge=1, le=52)]):
+    rows = await conn.fetch(queries.TOWNS_BY_PROVINCE, province_id)
+    return [to_town(r) for r in rows]
+
+
+@router.get("/postal-codes/{postal_code}", response_model=PostalCode, tags=["postal codes"])
+async def get_postal_code(conn: Conn, postal_code: Annotated[str, Path(pattern=r"^\d{5}$")]):
+    rows = await conn.fetch(queries.TOWNS_BY_POSTAL_CODE, postal_code)
+    if not rows:
+        raise HTTPException(404, f"Postal code {postal_code} not found")
+
+    towns = [to_town(r) for r in rows]
+    return {"postal_code": postal_code, "province": towns[0]["province"], "towns": towns}
+
+
+@router.get("/towns/{ine_code}", response_model=Town, tags=["towns"])
+async def get_town(conn: Conn, ine_code: Annotated[str, Path(pattern=r"^\d{11}$")]):
+    row = await conn.fetchrow(queries.TOWN_BY_INE, ine_code)
+    if row is None:
+        raise HTTPException(404, f"Town {ine_code} not found")
+    return to_town(row)
