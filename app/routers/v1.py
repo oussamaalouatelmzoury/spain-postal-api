@@ -1,7 +1,7 @@
 from typing import Annotated
 
 import asyncpg
-from fastapi import APIRouter, Depends, HTTPException, Path
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from app import db, queries
 from app.schemas import PostalCode, Province, Town
@@ -48,6 +48,17 @@ async def get_postal_code(conn: Conn, postal_code: Annotated[str, Path(pattern=r
 
     towns = [to_town(r) for r in rows]
     return {"postal_code": postal_code, "province": towns[0]["province"], "towns": towns}
+
+
+@router.get("/towns/search", response_model=list[Town], tags=["towns"])
+async def search_towns(
+    conn: Conn,
+    q: Annotated[str, Query(min_length=2, max_length=100)],
+    province_id: Annotated[int | None, Query(ge=1, le=52)] = None,
+    limit: Annotated[int, Query(ge=1, le=50)] = 10,
+):
+    rows = await conn.fetch(queries.SEARCH_TOWNS, q, province_id, limit)
+    return [to_town(r) for r in rows]
 
 
 @router.get("/towns/{ine_code}", response_model=Town, tags=["towns"])
