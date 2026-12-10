@@ -1,10 +1,10 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from app import db, queries
-from app.schemas import PostalCode, Province, Town, NearbyTown
+from app.schemas import NearbyTown, PostalCode, Province, Street, Town
 
 router = APIRouter(prefix="/v1")
 
@@ -28,6 +28,9 @@ def to_town(r: asyncpg.Record) -> dict:
     }
 
 
+# --- Provinces ---------------------------------------------------------------
+
+
 @router.get("/provinces", response_model=list[Province], tags=["provinces"])
 async def list_provinces(conn: Conn):
     rows = await conn.fetch(queries.PROVINCES)
@@ -40,6 +43,9 @@ async def towns_in_province(conn: Conn, province_id: Annotated[int, Path(ge=1, l
     return [to_town(r) for r in rows]
 
 
+# --- Postal codes ------------------------------------------------------------
+
+
 @router.get("/postal-codes/{postal_code}", response_model=PostalCode, tags=["postal codes"])
 async def get_postal_code(conn: Conn, postal_code: Annotated[str, Path(pattern=r"^\d{5}$")]):
     rows = await conn.fetch(queries.TOWNS_BY_POSTAL_CODE, postal_code)
@@ -48,6 +54,23 @@ async def get_postal_code(conn: Conn, postal_code: Annotated[str, Path(pattern=r
 
     towns = [to_town(r) for r in rows]
     return {"postal_code": postal_code, "province": towns[0]["province"], "towns": towns}
+
+
+@router.get(
+    "/postal-codes/{postal_code}/streets", response_model=list[Street], tags=["postal codes"]
+)
+async def streets_in_postal_code(
+    conn: Conn,
+    postal_code: Annotated[str, Path(pattern=r"^\d{5}$")],
+    kind: Literal["street", "locality"] | None = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    rows = await conn.fetch(queries.STREETS_BY_POSTAL_CODE, postal_code, kind, limit, offset)
+    return [dict(r) for r in rows]
+
+
+# --- Towns (fixed paths first, {ine_code} last) ------------------------------
 
 
 @router.get("/towns/search", response_model=list[Town], tags=["towns"])
@@ -80,3 +103,16 @@ async def get_town(conn: Conn, ine_code: Annotated[str, Path(pattern=r"^\d{11}$"
         raise HTTPException(404, f"Town {ine_code} not found")
     return to_town(row)
 
+
+# --- Streets -----------------------------------------------------------------
+
+
+@router.get("/streets/search", response_model=list[Street], tags=["streets"])
+async def search_streets(
+    conn: Conn,
+    q: Annotated[str, Query(min_length=2, max_length=100)],
+    city: Annotated[str | None, Query(min_length=2, max_length=100)] = None,
+    limit: Annotated[int, Query(ge=1, le=50)] = 10,
+):
+    rows = await conn.fetch(queries.SEARCH_STREETS, q, city, limit)
+    return [dict(r) for r in rows]
