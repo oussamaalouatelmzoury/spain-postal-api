@@ -39,3 +39,27 @@ ORDER BY (norm(t.name) = norm($1)) DESC,
          t.name
 LIMIT $3
 """
+
+NEAREST_TOWNS = """
+WITH point AS (
+  SELECT ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography AS g
+),
+nearest AS (
+  SELECT t.province_id, t.town_id,
+         ST_Distance(t.geog, point.g) / 1000 AS distance_km
+  FROM towns t, point
+  WHERE t.geog IS NOT NULL
+    AND ($4::float IS NULL OR ST_DWithin(t.geog, point.g, $4 * 1000))
+  ORDER BY t.geog <-> point.g
+  LIMIT $3
+)
+SELECT n.distance_km, t.name, t.ine_code, t.lat, t.lon,
+       p.province_id, p.name AS province_name,
+       array_agg(pc.postal_code ORDER BY pc.postal_code) AS postal_codes
+FROM nearest n
+JOIN towns t USING (province_id, town_id)
+JOIN provinces p USING (province_id)
+JOIN postal_codes pc USING (province_id, town_id)
+GROUP BY n.distance_km, t.province_id, t.town_id, p.province_id
+ORDER BY n.distance_km
+"""
