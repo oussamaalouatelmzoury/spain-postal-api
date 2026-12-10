@@ -4,7 +4,7 @@ import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from app import db, queries
-from app.schemas import PostalCode, Province, Town
+from app.schemas import PostalCode, Province, Town, NearbyTown
 
 router = APIRouter(prefix="/v1")
 
@@ -61,9 +61,22 @@ async def search_towns(
     return [to_town(r) for r in rows]
 
 
+@router.get("/towns/nearest", response_model=list[NearbyTown], tags=["towns"])
+async def nearest_towns(
+    conn: Conn,
+    lat: Annotated[float, Query(ge=27, le=44)],
+    lon: Annotated[float, Query(ge=-19, le=5)],
+    limit: Annotated[int, Query(ge=1, le=50)] = 5,
+    radius_km: Annotated[float | None, Query(gt=0, le=200)] = None,
+):
+    rows = await conn.fetch(queries.NEAREST_TOWNS, lat, lon, limit, radius_km)
+    return [{**to_town(r), "distance_km": round(r["distance_km"], 2)} for r in rows]
+
+
 @router.get("/towns/{ine_code}", response_model=Town, tags=["towns"])
 async def get_town(conn: Conn, ine_code: Annotated[str, Path(pattern=r"^\d{11}$")]):
     row = await conn.fetchrow(queries.TOWN_BY_INE, ine_code)
     if row is None:
         raise HTTPException(404, f"Town {ine_code} not found")
     return to_town(row)
+

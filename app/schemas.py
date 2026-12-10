@@ -19,3 +19,6 @@ class PostalCode(BaseModel):
     postal_code: str
     province: Province
     towns: list[Town]
+
+class NearbyTown(Town):
+    distance_km: float
