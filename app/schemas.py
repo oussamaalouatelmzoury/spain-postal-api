@@ -15,10 +15,19 @@ class Town(BaseModel):
     postal_codes: list[str]
 
 
+class NearbyTown(Town):
+    distance_km: float
+
+
 class PostalCode(BaseModel):
     postal_code: str
     province: Province
     towns: list[Town]
 
-class NearbyTown(Town):
-    distance_km: float
+
+class Street(BaseModel):
+    postal_code: str
+    name: str
+    street_type: str | None
+    kind: str
+    city: str
