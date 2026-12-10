@@ -63,3 +63,24 @@ JOIN postal_codes pc USING (province_id, town_id)
 GROUP BY n.distance_km, t.province_id, t.town_id, p.province_id
 ORDER BY n.distance_km
 """
+
+STREETS_BY_POSTAL_CODE = """
+SELECT postal_code, name, street_type, kind, city
+FROM streets
+WHERE postal_code = $1
+  AND ($2::text IS NULL OR kind = $2)
+ORDER BY name
+LIMIT $3 OFFSET $4
+"""
+
+SEARCH_STREETS = """
+SELECT postal_code, name, street_type, kind, city
+FROM streets
+WHERE (norm(name) % norm($1) OR norm(name) LIKE '%' || norm($1) || '%')
+  AND ($2::text IS NULL OR norm(city) LIKE '%' || norm($2) || '%')
+ORDER BY (norm(name) = norm($1)) DESC,
+         (norm(name) LIKE norm($1) || '%') DESC,
+         similarity(norm(name), norm($1)) DESC,
+         name
+LIMIT $3
+"""
