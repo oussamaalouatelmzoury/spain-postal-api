@@ -26,3 +26,15 @@ CREATE TABLE IF NOT EXISTS postal_codes (
 );
 
 CREATE INDEX IF NOT EXISTS postal_codes_town_idx ON postal_codes (province_id, town_id);
+
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE EXTENSION IF NOT EXISTS unaccent;
+
+
+CREATE OR REPLACE FUNCTION norm(text) RETURNS text
+  LANGUAGE sql IMMUTABLE PARALLEL SAFE
+  AS $$ SELECT lower(public.unaccent('public.unaccent', $1)) $$;
+
+
+CREATE INDEX IF NOT EXISTS towns_name_trgm_idx
+  ON towns USING gin (norm(name) gin_trgm_ops);
