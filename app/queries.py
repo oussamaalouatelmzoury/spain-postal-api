@@ -1,0 +1,29 @@
+PROVINCES = "SELECT province_id, name FROM provinces ORDER BY name"
+
+TOWN_SELECT = """
+SELECT t.name, t.ine_code, t.lat, t.lon,
+       p.province_id, p.name AS province_name,
+       array_agg(pc.postal_code ORDER BY pc.postal_code) AS postal_codes
+FROM towns t
+JOIN provinces p USING (province_id)
+JOIN postal_codes pc USING (province_id, town_id)
+"""
+
+TOWNS_BY_PROVINCE = TOWN_SELECT + """
+WHERE t.province_id = $1
+GROUP BY t.province_id, t.town_id, p.province_id
+ORDER BY t.name
+"""
+
+TOWN_BY_INE = TOWN_SELECT + """
+WHERE t.ine_code = $1
+GROUP BY t.province_id, t.town_id, p.province_id
+"""
+
+TOWNS_BY_POSTAL_CODE = TOWN_SELECT + """
+WHERE (t.province_id, t.town_id) IN (
+  SELECT province_id, town_id FROM postal_codes WHERE postal_code = $1
+)
+GROUP BY t.province_id, t.town_id, p.province_id
+ORDER BY t.name
+"""

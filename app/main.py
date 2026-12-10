@@ -3,14 +3,16 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 
 from app import db
+from app.routers import v1
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    db.connect()
-    db.init_schema_and_data()
+    await db.connect()
+    await db.init_schema_and_data()
     yield
-    db.close()
+    await db.close()
+
 
 app = FastAPI(
     title="Spain Postal API",
@@ -20,6 +22,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+app.include_router(v1.router)
 
 @app.get("/health", tags=["ops"])
 async def health():
