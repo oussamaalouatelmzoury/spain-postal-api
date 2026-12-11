@@ -24,6 +24,7 @@ app = FastAPI(
 
 app.include_router(v1.router)
 
+
 @app.get("/health", tags=["ops"])
 async def health():
     async with db.pool.acquire() as conn:
