@@ -3,8 +3,9 @@ import re
 import sys
 from pathlib import Path
 
-LINE = re.compile(r"^(\d{5}):(\S.*)$")      # ¿por qué \S después de los dos puntos?
-TYPE = re.compile(r"^(.*),(\S[^,]*)$")      # ¿qué separa y qué deja fuera?
+LINE = re.compile(r"^(\d{5}):(\S.*)$")  # ¿por qué \S después de los dos puntos?
+TYPE = re.compile(r"^(.*),(\S[^,]*)$")  # ¿qué separa y qué deja fuera?
+
 
 def fix_article(name: str) -> str:
     """'Hospitalet de Llobregat,l'' -> "l'Hospitalet de Llobregat"."""
@@ -19,6 +20,7 @@ def fix_article(name: str) -> str:
         return f"{article}{base}"
 
     return f"{article} {base}"
+
 
 def load_cities(path: Path) -> dict[str, str]:
     """'460Valencia' -> {'460': 'Valencia'}"""

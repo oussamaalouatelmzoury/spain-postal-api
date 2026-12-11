@@ -9,26 +9,37 @@ JOIN provinces p USING (province_id)
 JOIN postal_codes pc USING (province_id, town_id)
 """
 
-TOWNS_BY_PROVINCE = TOWN_SELECT + """
+TOWNS_BY_PROVINCE = (
+    TOWN_SELECT
+    + """
 WHERE t.province_id = $1
 GROUP BY t.province_id, t.town_id, p.province_id
 ORDER BY t.name
 """
+)
 
-TOWN_BY_INE = TOWN_SELECT + """
+TOWN_BY_INE = (
+    TOWN_SELECT
+    + """
 WHERE t.ine_code = $1
 GROUP BY t.province_id, t.town_id, p.province_id
 """
+)
 
-TOWNS_BY_POSTAL_CODE = TOWN_SELECT + """
+TOWNS_BY_POSTAL_CODE = (
+    TOWN_SELECT
+    + """
 WHERE (t.province_id, t.town_id) IN (
   SELECT province_id, town_id FROM postal_codes WHERE postal_code = $1
 )
 GROUP BY t.province_id, t.town_id, p.province_id
 ORDER BY t.name
 """
+)
 
-SEARCH_TOWNS = TOWN_SELECT + """
+SEARCH_TOWNS = (
+    TOWN_SELECT
+    + """
 WHERE (norm(t.name) % norm($1)
        OR norm(t.name) LIKE '%' || norm($1) || '%')
   AND ($2::smallint IS NULL OR t.province_id = $2)
@@ -39,6 +50,7 @@ ORDER BY (norm(t.name) = norm($1)) DESC,
          t.name
 LIMIT $3
 """
+)
 
 NEAREST_TOWNS = """
 WITH point AS (
