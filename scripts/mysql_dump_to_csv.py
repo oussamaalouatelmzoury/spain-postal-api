@@ -11,12 +11,12 @@ import re
 import sys
 from pathlib import Path
 
-TUPLE = re.compile(r"\((.*?)\)(?=,\(|;)", re.S)
+TUPLE = re.compile(r"\((.*?)\)(?=,\(|;)", re.DOTALL)
 FIELD = re.compile(r"'((?:[^'\\]|\\.)*)'|([^,]+)")
 
 
 def rows(sql: str):
-    for stmt in re.findall(r"INSERT INTO `\w+` VALUES (.*?;)", sql, re.S):
+    for stmt in re.findall(r"INSERT INTO `\w+` VALUES (.*?;)", sql, re.DOTALL):
         for t in TUPLE.findall(stmt):
             yield [
                 (q.replace("\\'", "'") if q or raw == "" else raw).strip()
