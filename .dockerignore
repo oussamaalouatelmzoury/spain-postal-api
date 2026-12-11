@@ -1,0 +1,21 @@
+# Python
+**/__pycache__
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Not needed inside the image
+.git/
+.github/
+tests/
+scripts/
+data/raw/
+README.md
+Dockerfile
+docker-compose.yml
+.dockerignore
+
+# Secrets and OS / editor files
+.env
+**/.DS_Store
+.vscode/
