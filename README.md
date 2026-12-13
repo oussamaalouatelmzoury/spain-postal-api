@@ -5,6 +5,7 @@
 ![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL_16-PostGIS_3.4-4169E1?logo=postgresql&logoColor=white)
 ![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A REST API for Spain's postal geography: every postal code, town, province and street, with typo-tolerant search and nearest-town geo queries.
 
@@ -168,3 +169,7 @@ Dockerfile, docker-compose.yml, .github/workflows/ci.yml
 - **API:** Python 3.13, FastAPI, Pydantic, asyncpg
 - **Database:** PostgreSQL 16, PostGIS 3.4, `pg_trgm`, `unaccent`
 - **Tooling:** Docker Compose, pytest, Ruff, GitHub Actions
+
+## License
+
+Released under the [MIT License](LICENSE).
