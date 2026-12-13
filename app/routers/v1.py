@@ -116,3 +116,17 @@ async def search_streets(
 ):
     rows = await conn.fetch(queries.SEARCH_STREETS, q, city, limit)
     return [dict(r) for r in rows]
+
+
+@router.get("/reverse", response_model=NearbyTown, tags=["geo"])
+async def reverse_geocode(
+    conn: Conn,
+    lat: Annotated[float, Query(ge=27, le=44)],
+    lon: Annotated[float, Query(ge=-19, le=5)],
+):
+    rows = await conn.fetch(queries.NEAREST_TOWNS, lat, lon, 1, 20)
+    if not rows:
+        raise HTTPException(404, "No town within 20 km of this point")
+
+    r = rows[0]
+    return {**to_town(r), "distance_km": round(r["distance_km"], 2)}
