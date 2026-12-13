@@ -11,6 +11,9 @@ A REST API for Spain's postal geography: every postal code, town, province and s
 
 It is a ground-up rewrite of a 2019 Node.js + MySQL service, rebuilt on FastAPI, asyncpg and PostgreSQL + PostGIS.
 
+**Live demo:** <https://spain-postal-api.onrender.com/docs> — try it in the browser, no setup needed.
+(Hosted on Render's free tier with a Neon Postgres database; the first request after a long idle period can take a few seconds.)
+
 ```bash
 curl "localhost:8000/v1/towns/search?q=alcala%20enares"   # typo and missing accent
 ```
@@ -35,7 +38,7 @@ curl "localhost:8000/v1/towns/search?q=alcala%20enares"   # typo and missing acc
 - **Nearest towns**: the closest towns to any coordinate, with distance in km and an optional search radius.
 - **Complete dataset**: 52 provinces, 8,124 towns, 14,665 postal code ↔ town links and 156,510 streets and localities.
 - **Zero-setup data**: the database schema is created and the data loaded automatically on first start.
-- **Tested and linted in CI**: 19 integration tests run against a real PostGIS database on every push.
+- **Tested and linted in CI**: 20 integration tests run against a real PostGIS database on every push.
 
 ## Quick start
 
@@ -141,11 +144,33 @@ The data is versioned in [`data/`](data/) as clean CSV files, produced by two on
 ```bash
 pip install -r requirements-dev.txt
 docker compose up -d db
-pytest            # 19 integration tests
+pytest            # 20 integration tests
 ruff check . && ruff format --check .
 ```
 
 The tests call the real endpoints against a real PostGIS database rather than mocks. GitHub Actions runs the linter, the formatting check and the full test suite against a PostGIS service container on every push and pull request.
+
+## What changed from v1 (2019)
+
+| v1 — Node.js + Express + MySQL | v2 — FastAPI + asyncpg + PostGIS |
+| --- | --- |
+| SQL built by string interpolation: **SQL injection** (`x' OR '1'='1` returned every town) | Parameterised queries only, with a test proving the attack is harmless |
+| Coordinates lookup by **exact equality**: almost never matched | True **nearest-town** search with distances and an optional radius |
+| Accent- and case-sensitive `LIKE '%name%'` | Indexed trigram search, accent- and case-insensitive, typo-tolerant |
+| A new MySQL connection opened and closed on **every request** | Async connection pool |
+| Manual setup with MySQL Workbench and SQL dumps | `docker compose up`: schema and data load automatically |
+| Latitude and longitude **swapped** in the data | Fixed during migration and covered by a test |
+| No street data | 156,510 streets and localities from Correos |
+| DB password and certificates committed to the repo | Configuration from environment variables only |
+
+## Deployment
+
+The live demo runs on free tiers, no credit card required:
+
+- **API:** [Render](https://render.com) web service built from the `Dockerfile`, auto-deployed on every push.
+- **Database:** [Neon](https://neon.tech) serverless PostgreSQL (Frankfurt) with PostGIS, `pg_trgm` and `unaccent`.
+- The data is loaded once from a local machine; on later starts the API finds the tables populated and skips the load.
+- The asyncpg pool closes idle connections after 60 s so it never reuses a connection Neon has already dropped while suspended.
 
 ## Project structure
 
@@ -172,4 +197,6 @@ Dockerfile, docker-compose.yml, .github/workflows/ci.yml
 
 ## License
 
-Released under the [MIT License](LICENSE).
+The source code is released under the [MIT License](LICENSE).
+
+The MIT License covers the code only. The datasets in [`data/`](data/) come from third parties (including street files from Correos) and remain subject to their original terms of use.
