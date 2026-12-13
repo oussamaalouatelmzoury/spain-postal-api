@@ -96,3 +96,14 @@ ORDER BY (norm(name) = norm($1)) DESC,
          name
 LIMIT $3
 """
+
+AUTOCOMPLETE_TOWNS = """
+SELECT t.ine_code, t.name, p.name AS province
+FROM towns t
+JOIN provinces p USING (province_id)
+LEFT JOIN postal_codes pc USING (province_id, town_id)
+WHERE norm(t.name) LIKE norm($1) || '%'
+GROUP BY t.province_id, t.town_id, p.name
+ORDER BY count(pc.postal_code) DESC, length(t.name), t.name
+LIMIT $2
+"""
