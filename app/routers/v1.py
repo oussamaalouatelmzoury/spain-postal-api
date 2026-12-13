@@ -4,10 +4,10 @@ import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from app import db, queries
-from app.rate_limit import rate_limit  # ←
-from app.schemas import NearbyTown, PostalCode, Province, Street, Town
+from app.rate_limit import rate_limit
+from app.schemas import NearbyTown, PostalCode, Province, Street, Suggestion, Town
 
-router = APIRouter(prefix="/v1", dependencies=[Depends(rate_limit)])  # ←
+router = APIRouter(prefix="/v1", dependencies=[Depends(rate_limit)])
 
 
 async def get_conn():
@@ -72,6 +72,16 @@ async def streets_in_postal_code(
 
 
 # --- Towns (fixed paths first, {ine_code} last) ------------------------------
+
+
+@router.get("/autocomplete", response_model=list[Suggestion], tags=["towns"])
+async def autocomplete(
+    conn: Conn,
+    q: Annotated[str, Query(min_length=2, max_length=50)],
+    limit: Annotated[int, Query(ge=1, le=10)] = 5,
+):
+    rows = await conn.fetch(queries.AUTOCOMPLETE_TOWNS, q, limit)
+    return [dict(r) for r in rows]
 
 
 @router.get("/towns/search", response_model=list[Town], tags=["towns"])

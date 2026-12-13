@@ -31,3 +31,9 @@ class Street(BaseModel):
     street_type: str | None
     kind: str
     city: str
+
+
+class Suggestion(BaseModel):
+    ine_code: str
+    name: str
+    province: str
