@@ -9,4 +9,5 @@ COPY app ./app
 COPY data ./data
 
 EXPOSE 8000
+ENV FORWARDED_ALLOW_IPS="*"
 CMD ["fastapi", "run", "app/main.py", "--host", "0.0.0.0", "--port", "8000"]
