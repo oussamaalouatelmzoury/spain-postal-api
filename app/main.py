@@ -19,7 +19,7 @@ app = FastAPI(
     title="Spain Postal API",
     description="Spanish postal codes, towns and provinces: lookup, "
     "accent-insensitive search and nearest-town geo queries.",
-    version="2.0.0",
+    version="2.1.0",
     lifespan=lifespan,
 )
 
