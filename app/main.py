@@ -15,11 +15,32 @@ async def lifespan(app: FastAPI):
     await db.close()
 
 
+DESCRIPTION = """
+REST API for Spain's postal geography: **every postal code, town, province and street**.
+
+- Accent-insensitive, typo-tolerant search
+- Nearest-town and reverse geocoding with PostGIS
+- Prefix autocomplete for search boxes
+
+**Rate limit:** 60 requests per minute per IP on `/v1`. Past that, `429` with `Retry-After`.
+"""
+
+TAGS = [
+    {"name": "provinces", "description": "The 52 Spanish provinces and their towns."},
+    {"name": "postal codes", "description": "Look up a postal code: its towns and streets."},
+    {"name": "towns", "description": "Search, autocomplete and look up towns."},
+    {"name": "streets", "description": "Search streets and localities from Correos data."},
+    {"name": "geo", "description": "Coordinate-based queries."},
+    {"name": "ops", "description": "Operational endpoints."},
+]
+
 app = FastAPI(
     title="Spain Postal API",
-    description="Spanish postal codes, towns and provinces: lookup, "
-    "accent-insensitive search and nearest-town geo queries.",
+    description=DESCRIPTION,
     version="2.1.0",
+    contact={"name": "Oussama Alouat", "url": "https://github.com/oussamaalouatelmzoury"},
+    license_info={"name": "MIT", "url": "https://opensource.org/licenses/MIT"},
+    openapi_tags=TAGS,
     lifespan=lifespan,
 )
 
