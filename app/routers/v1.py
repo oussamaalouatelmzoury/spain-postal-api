@@ -4,9 +4,10 @@ import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from app import db, queries
+from app.rate_limit import rate_limit  # ←
 from app.schemas import NearbyTown, PostalCode, Province, Street, Town
 
-router = APIRouter(prefix="/v1")
+router = APIRouter(prefix="/v1", dependencies=[Depends(rate_limit)])  # ←
 
 
 async def get_conn():
@@ -116,6 +117,9 @@ async def search_streets(
 ):
     rows = await conn.fetch(queries.SEARCH_STREETS, q, city, limit)
     return [dict(r) for r in rows]
+
+
+# --- Geo ---------------------------------------------------------------------
 
 
 @router.get("/reverse", response_model=NearbyTown, tags=["geo"])
