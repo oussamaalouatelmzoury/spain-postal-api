@@ -36,9 +36,12 @@ curl "localhost:8000/v1/towns/search?q=alcala%20enares"   # typo and missing acc
 - **Postal code lookup**: which towns and streets a postal code covers.
 - **Fuzzy town and street search**: ignores accents and case, tolerates typos, and ranks the best match first.
 - **Nearest towns**: the closest towns to any coordinate, with distance in km and an optional search radius.
+- **Reverse geocoding**: the town at any coordinate in Spain, within 20 km.
+- **Autocomplete**: prefix suggestions as you type, with larger towns ranked first.
 - **Complete dataset**: 52 provinces, 8,124 towns, 14,665 postal code ↔ town links and 156,510 streets and localities.
 - **Zero-setup data**: the database schema is created and the data loaded automatically on first start.
-- **Tested and linted in CI**: 20 integration tests run against a real PostGIS database on every push.
+- **Rate limited**: 60 requests per minute per IP on `/v1` (returns `429` with `Retry-After`), using the real client IP behind the proxy.
+- **Tested and linted in CI**: 29 integration tests run against a real PostGIS database on every push.
 
 ## Quick start
 
@@ -80,6 +83,7 @@ The connection string is read from `DATABASE_URL` (default `postgresql://postal:
 | GET    | `/v1/provinces/{province_id}/towns`      | Towns in a province                                 |
 | GET    | `/v1/postal-codes/{postal_code}`         | Towns covered by a postal code                      |
 | GET    | `/v1/postal-codes/{postal_code}/streets` | Streets and localities in a postal code (paginated) |
+| GET    | `/v1/autocomplete?q=`                    | Fast town name suggestions as you type              |
 | GET    | `/v1/towns/search?q=`                    | Fuzzy search towns by name                          |
 | GET    | `/v1/towns/nearest?lat=&lon=`            | Closest towns to a coordinate                       |
 | GET    | `/v1/reverse?lat=&lon=`                  | Town at a coordinate (reverse geocoding)            |
@@ -116,16 +120,36 @@ curl "localhost:8000/v1/streets/search?q=gran%20via&city=madrid&limit=2"
 ]
 ```
 
+**Autocomplete as you type:**
+
+```bash
+curl "localhost:8000/v1/autocomplete?q=val&limit=3"
+```
+
+```json
+[
+  { "ine_code": "46250000000", "name": "València", "province": "Valencia/València" },
+  { "ine_code": "47186000000", "name": "Valladolid", "province": "Valladolid" },
+  { "ine_code": "33034000000", "name": "Valdés", "province": "Asturias" }
+]
+```
+
 ## Technical highlights
 
 **Accent-insensitive, typo-tolerant search that stays fast.**
 Names are normalised with an `IMMUTABLE` SQL function, `norm()` (`lower(unaccent(...))`). Because it is immutable, PostgreSQL can index it: a GIN trigram index (`pg_trgm`) on `norm(name)` serves both fuzzy matches (`%`) and substring matches (`LIKE`). Results are ranked by exact match, then prefix match, then trigram similarity.
+
+**Autocomplete ranked by town size.**
+A B-tree index with `text_pattern_ops` on `norm(name)` serves prefix matches (`LIKE 'val%'`). With no population data in the dataset, suggestions are ranked by the number of postal codes per town as a proxy for size, so typing `val` suggests València and Valladolid before small villages.
 
 **Nearest-neighbour geo queries with PostGIS.**
 Each town has a `geography(Point, 4326)` column, *generated* from its latitude and longitude so it can never drift out of sync. A GiST index supports KNN ordering (`<->`), so the closest towns are found without scanning the table. The optional radius uses `ST_DWithin`, and distances are true distances on the globe in km.
 
 **Fully async request path.**
 Endpoints use an `asyncpg` connection pool injected through FastAPI dependencies. Queries are plain, parameterised SQL in a single module, so it is clear what each endpoint runs, with no ORM in between. Responses are typed with Pydantic models, which also drive the OpenAPI docs.
+
+**Rate limiting without extra infrastructure.**
+A FastAPI dependency on the `/v1` router keeps a sliding window of request timestamps per client IP and returns `429` past 60 requests per minute. `FORWARDED_ALLOW_IPS` lets uvicorn read the real client IP from the proxy's `X-Forwarded-For` header. It is in-memory, which fits a single instance; several replicas would need a shared store such as Redis.
 
 **Self-initialising database.**
 On startup the API applies an idempotent schema (`CREATE ... IF NOT EXISTS`) and, if the tables are empty, bulk-loads the CSV data with PostgreSQL `COPY` inside a transaction. A fresh environment needs no migration or seed step.
@@ -145,7 +169,7 @@ The data is versioned in [`data/`](data/) as clean CSV files, produced by two on
 ```bash
 pip install -r requirements-dev.txt
 docker compose up -d db
-pytest            # 20 integration tests
+pytest            # 29 integration tests
 ruff check . && ruff format --check .
 ```
 
@@ -183,6 +207,7 @@ app/
 ├── schemas.py       # Pydantic response models
 ├── schema.sql       # Tables, constraints, indexes, extensions
 ├── db.py            # asyncpg pool and CSV bulk loading
+├── rate_limit.py    # Per-IP sliding-window rate limiter
 └── config.py        # Settings from environment
 data/                # Clean CSV datasets (+ raw Correos files)
 scripts/             # One-off data migration scripts
