@@ -82,6 +82,7 @@ The connection string is read from `DATABASE_URL` (default `postgresql://postal:
 | GET    | `/v1/postal-codes/{postal_code}/streets` | Streets and localities in a postal code (paginated) |
 | GET    | `/v1/towns/search?q=`                    | Fuzzy search towns by name                          |
 | GET    | `/v1/towns/nearest?lat=&lon=`            | Closest towns to a coordinate                       |
+| GET    | `/v1/reverse?lat=&lon=`                  | Town at a coordinate (reverse geocoding)            |
 | GET    | `/v1/towns/{ine_code}`                   | A town by its official INE code                     |
 | GET    | `/v1/streets/search?q=`                  | Fuzzy search streets, optionally within a city      |
 | GET    | `/health`                                | Liveness check, including the database connection   |
