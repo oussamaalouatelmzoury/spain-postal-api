@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 
-from app import db
+from app import db, errors
 from app.routers import v1
 
 
@@ -37,13 +37,14 @@ TAGS = [
 app = FastAPI(
     title="Spain Postal API",
     description=DESCRIPTION,
-    version="2.1.0",
+    version="2.2.0",
     contact={"name": "Oussama Alouat", "url": "https://github.com/oussamaalouatelmzoury"},
     license_info={"name": "MIT", "url": "https://opensource.org/licenses/MIT"},
     openapi_tags=TAGS,
     lifespan=lifespan,
 )
 
+errors.register(app)
 app.include_router(v1.router)
 
 
