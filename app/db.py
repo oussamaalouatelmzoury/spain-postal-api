@@ -9,7 +9,13 @@ pool: asyncpg.Pool | None = None
 
 async def connect() -> None:
     global pool
-    pool = await asyncpg.create_pool(settings.database_url, min_size=1, max_size=10)
+    pool = await asyncpg.create_pool(
+        settings.database_url,
+        min_size=1,
+        max_size=5,
+        # Close idle connections before serverless Postgres (Neon) suspends and drops them
+        max_inactive_connection_lifetime=60,
+    )
 
 
 async def init_schema_and_data() -> None:
