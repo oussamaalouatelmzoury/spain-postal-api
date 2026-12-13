@@ -1,156 +1,170 @@
 # Spain Postal API
 
-A REST API for looking up Spanish postal codes, towns and provinces, with a town-name search that ignores accents and tolerates typos.
+[![CI](https://github.com/oussamaalouatelmzoury/spain-postal-api/actions/workflows/ci.yml/badge.svg)](https://github.com/oussamaalouatelmzoury/spain-postal-api/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL_16-PostGIS_3.4-4169E1?logo=postgresql&logoColor=white)
+![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)
 
-Built with FastAPI, asyncpg and PostgreSQL + PostGIS. It replaces an earlier Node.js + MySQL version from 2019.
+A REST API for Spain's postal geography: every postal code, town, province and street, with typo-tolerant search and nearest-town geo queries.
 
-## Data
-
-| Table          | Rows   | Contents                                                  |
-| -------------- | ------ | --------------------------------------------------------- |
-| `provinces`    | 52     | Provinces, including Ceuta and Melilla (ids 1–52)         |
-| `towns`        | 8,124  | Towns with an 11-digit INE code and coordinates           |
-| `postal_codes` | 14,665 | Postal code ↔ town links (many-to-many)                   |
-
-The data is versioned in [data/](data/) as CSV files and loaded automatically the first time the API starts (see [How the data is loaded](#how-the-data-is-loaded)).
-
-## Getting started
-
-Requirements: Python 3.11+ and Docker.
+It is a ground-up rewrite of a 2019 Node.js + MySQL service, rebuilt on FastAPI, asyncpg and PostgreSQL + PostGIS.
 
 ```bash
-# 1. Database (PostGIS on port 5433)
-docker compose up -d
+curl "localhost:8000/v1/towns/search?q=alcala%20enares"   # typo and missing accent
+```
 
-# 2. Python environment
+```json
+[
+  {
+    "name": "Alcalá de Henares",
+    "ine_code": "28005000000",
+    "province": { "id": 28, "name": "Madrid" },
+    "lat": 40.48033232,
+    "lon": -3.36925102,
+    "postal_codes": ["28801", "28802", "28803", "28804", "28805", "28806", "28807"]
+  }
+]
+```
+
+## Features
+
+- **Postal code lookup**: which towns and streets a postal code covers.
+- **Fuzzy town and street search**: ignores accents and case, tolerates typos, and ranks the best match first.
+- **Nearest towns**: the closest towns to any coordinate, with distance in km and an optional search radius.
+- **Complete dataset**: 52 provinces, 8,124 towns, 14,665 postal code ↔ town links and 156,510 streets and localities.
+- **Zero-setup data**: the database schema is created and the data loaded automatically on first start.
+- **Tested and linted in CI**: 19 integration tests run against a real PostGIS database on every push.
+
+## Quick start
+
+With Docker, the whole stack (API + PostGIS) starts with one command:
+
+```bash
+git clone https://github.com/oussamaalouatelmzoury/spain-postal-api.git
+cd spain-postal-api
+docker compose up --build
+```
+
+Then open the interactive API docs at **<http://localhost:8000/docs>**.
+
+<details>
+<summary>Run the API locally without Docker</summary>
+
+Requires Python 3.13. The database still runs in Docker.
+
+```bash
+docker compose up -d db
+
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-# 3. API
 uvicorn app.main:app --reload
 ```
 
-The API runs at <http://localhost:8000>. Interactive docs (Swagger) are at <http://localhost:8000/docs>.
+Run `uvicorn` from the repository root: the CSV files are read from `data/`.
+The connection string is read from `DATABASE_URL` (default `postgresql://postal:postal@localhost:5433/postal`).
 
-> Run `uvicorn` from the repository root: the CSV files are read with relative paths (`data/*.csv`).
+</details>
 
-### Configuration
+## API
 
-| Variable       | Default                                            |
-| -------------- | -------------------------------------------------- |
-| `DATABASE_URL` | `postgresql://postal:postal@localhost:5433/postal` |
+| Method | Endpoint                                 | Description                                         |
+| ------ | ---------------------------------------- | --------------------------------------------------- |
+| GET    | `/v1/provinces`                          | All provinces                                       |
+| GET    | `/v1/provinces/{province_id}/towns`      | Towns in a province                                 |
+| GET    | `/v1/postal-codes/{postal_code}`         | Towns covered by a postal code                      |
+| GET    | `/v1/postal-codes/{postal_code}/streets` | Streets and localities in a postal code (paginated) |
+| GET    | `/v1/towns/search?q=`                    | Fuzzy search towns by name                          |
+| GET    | `/v1/towns/nearest?lat=&lon=`            | Closest towns to a coordinate                       |
+| GET    | `/v1/towns/{ine_code}`                   | A town by its official INE code                     |
+| GET    | `/v1/streets/search?q=`                  | Fuzzy search streets, optionally within a city      |
+| GET    | `/health`                                | Liveness check, including the database connection   |
 
-Set it as an environment variable (it is read by `pydantic-settings`, see [app/config.py](app/config.py)).
+All inputs are validated: a malformed postal code or out-of-range coordinate returns `422`, and an unknown postal code or INE code returns `404`. Full parameter documentation is generated by OpenAPI at `/docs`.
 
-## Endpoints
+### Examples
 
-| Method | Path                                | Description                                       |
-| ------ | ----------------------------------- | ------------------------------------------------- |
-| GET    | `/health`                           | Checks that the API can reach the database        |
-| GET    | `/v1/provinces`                     | All provinces, sorted by name                     |
-| GET    | `/v1/provinces/{province_id}/towns` | Towns in a province (`province_id` from 1 to 52)  |
-| GET    | `/v1/postal-codes/{postal_code}`    | Towns covered by a postal code                    |
-| GET    | `/v1/towns/{ine_code}`              | A town by its INE code (11 digits)                |
-| GET    | `/v1/towns/search`                  | Search towns by name                              |
-
-Every town is returned in the same shape:
-
-```json
-{
-  "name": "Alcalá de Henares",
-  "ine_code": "28005000000",
-  "province": { "id": 28, "name": "Madrid" },
-  "lat": 40.48033232,
-  "lon": -3.36925102,
-  "postal_codes": ["28801", "28802", "28803", "28804", "28805", "28806", "28807"]
-}
-```
-
-`lat` and `lon` can be `null` when a town has no coordinates.
-
-### Postal code lookup
+**Nearest towns within 10 km of a point:**
 
 ```bash
-curl localhost:8000/v1/postal-codes/28801
+curl "localhost:8000/v1/towns/nearest?lat=40.4818&lon=-3.3644&limit=3&radius_km=10"
+```
+
+| Town                  | Province | `distance_km` |
+| --------------------- | -------- | ------------- |
+| Alcalá de Henares     | Madrid   | 0.44          |
+| Camarma de Esteruelas | Madrid   | 7.68          |
+| Villalbilla           | Madrid   | 7.85          |
+
+**Street search within a city:**
+
+```bash
+curl "localhost:8000/v1/streets/search?q=gran%20via&city=madrid&limit=2"
 ```
 
 ```json
-{
-  "postal_code": "28801",
-  "province": { "id": 28, "name": "Madrid" },
-  "towns": [ { "name": "Alcalá de Henares", "ine_code": "28005000000", "...": "..." } ]
-}
+[
+  { "postal_code": "28013", "name": "GRAN VIA", "street_type": null, "kind": "street", "city": "Madrid" },
+  { "postal_code": "28032", "name": "GRAN VIA DEL ESTE", "street_type": "Avenida", "kind": "street", "city": "Madrid" }
+]
 ```
 
-A single postal code can cover several towns, which is why `towns` is a list. An unknown code returns `404`; a code that is not 5 digits returns `422`.
+## Technical highlights
 
-### Town search
+**Accent-insensitive, typo-tolerant search that stays fast.**
+Names are normalised with an `IMMUTABLE` SQL function, `norm()` (`lower(unaccent(...))`). Because it is immutable, PostgreSQL can index it: a GIN trigram index (`pg_trgm`) on `norm(name)` serves both fuzzy matches (`%`) and substring matches (`LIKE`). Results are ranked by exact match, then prefix match, then trigram similarity.
+
+**Nearest-neighbour geo queries with PostGIS.**
+Each town has a `geography(Point, 4326)` column, *generated* from its latitude and longitude so it can never drift out of sync. A GiST index supports KNN ordering (`<->`), so the closest towns are found without scanning the table. The optional radius uses `ST_DWithin`, and distances are true distances on the globe in km.
+
+**Fully async request path.**
+Endpoints use an `asyncpg` connection pool injected through FastAPI dependencies. Queries are plain, parameterised SQL in a single module, so it is clear what each endpoint runs, with no ORM in between. Responses are typed with Pydantic models, which also drive the OpenAPI docs.
+
+**Self-initialising database.**
+On startup the API applies an idempotent schema (`CREATE ... IF NOT EXISTS`) and, if the tables are empty, bulk-loads the CSV data with PostgreSQL `COPY` inside a transaction. A fresh environment needs no migration or seed step.
+
+**Data integrity in the schema.**
+Composite primary and foreign keys model the many-to-many relation between postal codes and towns. `CHECK` constraints enforce the formats of postal codes (5 digits) and INE codes (11 digits).
+
+## Data pipeline
+
+The data is versioned in [`data/`](data/) as clean CSV files, produced by two one-off scripts:
+
+- [`scripts/mysql_dump_to_csv.py`](scripts/mysql_dump_to_csv.py) migrates the provinces, towns and postal codes from the legacy MySQL dumps. Along the way it fixed two problems in the original data: **latitude and longitude were swapped** in the source, and postal and INE codes had **lost their leading zeros** (`1001` → `01001000000`).
+- [`scripts/correos_to_csv.py`](scripts/correos_to_csv.py) parses 152 raw street files from Correos (Spain's postal service) into `streets.csv`. It restores articles moved to the end of names (`Hospitalet de Llobregat,l'` → `l'Hospitalet de Llobregat`) and separates street types from street names.
+
+## Testing and CI
 
 ```bash
-curl "localhost:8000/v1/towns/search?q=alcala%20henares&province_id=28&limit=5"
+pip install -r requirements-dev.txt
+docker compose up -d db
+pytest            # 19 integration tests
+ruff check . && ruff format --check .
 ```
 
-| Parameter     | Required | Description                               |
-| ------------- | -------- | ----------------------------------------- |
-| `q`           | yes      | Search text (2–100 characters)            |
-| `province_id` | no       | Limit results to one province (1–52)      |
-| `limit`       | no       | Maximum results (1–50, default 10)        |
-
-The search:
-
-- **Ignores accents and case**: `alcala` matches "Alcalá".
-- **Tolerates typos** using trigram similarity (`pg_trgm`).
-- **Matches substrings**: `henares` matches "Alcalá de Henares".
-
-Results are ranked by exact match first, then names that start with the query, then similarity, and finally alphabetically.
+The tests call the real endpoints against a real PostGIS database rather than mocks. GitHub Actions runs the linter, the formatting check and the full test suite against a PostGIS service container on every push and pull request.
 
 ## Project structure
 
-```
+```text
 app/
-  main.py           # FastAPI app, lifespan and /health
-  config.py         # Settings (DATABASE_URL)
-  db.py             # asyncpg pool, schema setup and CSV loading
-  schema.sql        # PostgreSQL tables, indexes and extensions
-  queries.py        # SQL queries
-  schemas.py        # Response models (Pydantic)
-  routers/v1.py     # /v1 endpoints
-data/               # CSV files with provinces, towns and postal codes
-scripts/
-  mysql_dump_to_csv.py  # One-off conversion from the 2019 MySQL dumps
-docker-compose.yml  # PostgreSQL 16 + PostGIS 3.4
+├── main.py          # App factory, lifespan (pool + schema/data init), /health
+├── routers/v1.py    # Versioned /v1 endpoints
+├── queries.py       # All SQL, parameterised
+├── schemas.py       # Pydantic response models
+├── schema.sql       # Tables, constraints, indexes, extensions
+├── db.py            # asyncpg pool and CSV bulk loading
+└── config.py        # Settings from environment
+data/                # Clean CSV datasets (+ raw Correos files)
+scripts/             # One-off data migration scripts
+tests/               # pytest integration suite
+Dockerfile, docker-compose.yml, .github/workflows/ci.yml
 ```
 
-## How the data is loaded
+## Tech stack
 
-On startup the API:
-
-1. Runs [app/schema.sql](app/schema.sql). It is idempotent (`IF NOT EXISTS`), so it is safe to run on every start.
-2. If the `provinces` table is empty, loads the three CSV files with `COPY` inside a single transaction.
-3. Sets `(0, 0)` coordinates to `NULL`, since in the source data they mean "no coordinates".
-
-To reload the data from scratch, remove the database volume:
-
-```bash
-docker compose down -v
-docker compose up -d
-```
-
-### Schema
-
-- `towns.geog` is a `geography(Point, 4326)` column generated from `lat`/`lon`, ready for geographic queries.
-- Search uses the `norm(text)` function (`lower(unaccent(...))`), marked `IMMUTABLE` so it can be indexed, and a GIN trigram index on `norm(name)`.
-
-### Where the CSV files come from
-
-The CSV files were generated once from the 2019 MySQL dumps with [scripts/mysql_dump_to_csv.py](scripts/mysql_dump_to_csv.py):
-
-```bash
-python scripts/mysql_dump_to_csv.py <dump_dir> data
-```
-
-The migration fixed these problems in the original data:
-
-- The `lat` and `lon` columns were swapped.
-- INE codes and postal codes had lost their leading zeros (`1001` → `01001000000`).
+- **API:** Python 3.13, FastAPI, Pydantic, asyncpg
+- **Database:** PostgreSQL 16, PostGIS 3.4, `pg_trgm`, `unaccent`
+- **Tooling:** Docker Compose, pytest, Ruff, GitHub Actions
