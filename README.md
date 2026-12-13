@@ -197,4 +197,6 @@ Dockerfile, docker-compose.yml, .github/workflows/ci.yml
 
 ## License
 
-Released under the [MIT License](LICENSE).
+The source code is released under the [MIT License](LICENSE).
+
+The MIT License covers the code only. The datasets in [`data/`](data/) come from third parties (including street files from Correos) and remain subject to their original terms of use.
