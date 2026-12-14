@@ -41,3 +41,9 @@ def test_town_by_ine_code(client):
     r = client.get("/v1/towns/46250000000")
     assert r.status_code == 200
     assert r.json()["name"] == "València"
+
+
+def test_unknown_ine_code_returns_404(client):
+    r = client.get("/v1/towns/99999999999")
+    assert r.status_code == 404
+    assert r.json()["error"]["code"] == "not_found"
