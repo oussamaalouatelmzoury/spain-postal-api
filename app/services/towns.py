@@ -49,6 +49,21 @@ async def nearest(
     return [to_nearby_town(r) for r in rows]
 
 
+async def in_bbox(
+    conn: asyncpg.Connection,
+    min_lat: float,
+    min_lon: float,
+    max_lat: float,
+    max_lon: float,
+    limit: int,
+) -> tuple[list[dict], int]:
+    """Return the towns inside a bounding box, larger towns first, and the total count."""
+    args = (min_lat, min_lon, max_lat, max_lon)
+    rows = await conn.fetch(queries.TOWNS_IN_BBOX, *args, limit)
+    total = await conn.fetchval(queries.COUNT_TOWNS_IN_BBOX, *args)
+    return [to_town(r) for r in rows], total
+
+
 async def by_ine_code(conn: asyncpg.Connection, ine_code: str) -> dict:
     row = await conn.fetchrow(queries.TOWN_BY_INE, ine_code)
     if row is None:

@@ -8,7 +8,7 @@
 ![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-A REST API for Spain's postal geography: every postal code, town, province and street, with typo-tolerant search, autocomplete, nearest-town and reverse geocoding queries, and GeoJSON output for maps.
+A REST API for Spain's postal geography: every postal code, town, province and street, with typo-tolerant search, autocomplete, nearest-town, bounding box and reverse geocoding queries, and GeoJSON output for maps.
 
 It is a ground-up rewrite of a 2019 Node.js + MySQL service, rebuilt on FastAPI, asyncpg and PostgreSQL + PostGIS.
 
@@ -39,6 +39,7 @@ curl "localhost:8000/v1/towns/search?q=alcala%20enares"   # typo and missing acc
 - **Autocomplete**: prefix suggestions as you type, with larger towns ranked first.
 - **Nearest towns**: the closest towns to any coordinate, with distance in km and an optional search radius.
 - **Reverse geocoding**: the town at any coordinate in Spain, within 20 km.
+- **Bounding box search**: the towns inside a map's visible area, larger towns first, with the total in `X-Total-Count`.
 - **GeoJSON output**: add `format=geojson` to town list endpoints to get a `FeatureCollection` ready for Leaflet, Mapbox or QGIS.
 - **Pagination**: `limit`/`offset` on list endpoints, with the total in an `X-Total-Count` header.
 - **Complete dataset**: 52 provinces, 8,124 towns, 14,665 postal code ↔ town links and 156,510 streets and localities.
@@ -49,7 +50,7 @@ curl "localhost:8000/v1/towns/search?q=alcala%20enares"   # typo and missing acc
 - **CORS enabled**: callable from any web page (read-only, `GET` only).
 - **Observable**: structured JSON request logs and an `X-Request-ID` header on every response.
 - **Documented**: OpenAPI docs with summaries, parameter descriptions, examples and error responses.
-- **Tested in CI**: 76 unit and integration tests (integration against a real PostGIS database), coverage tracked on Codecov, enforced minimum of 85%.
+- **Tested in CI**: 82 unit and integration tests (integration against a real PostGIS database), coverage tracked on Codecov, enforced minimum of 85%.
 
 ## Quick start
 
@@ -85,25 +86,26 @@ The connection string is read from `DATABASE_URL` (default `postgresql://postal:
 
 ## API
 
-| Method | Endpoint                                 | Description                                         | GeoJSON |
-| ------ | ---------------------------------------- | --------------------------------------------------- | :-----: |
-| GET    | `/v1/provinces`                          | All provinces                                       |         |
-| GET    | `/v1/provinces/{province_id}/towns`      | Towns in a province (paginated)                     |    ✓    |
-| GET    | `/v1/postal-codes/{postal_code}`         | Towns covered by a postal code                      |         |
-| GET    | `/v1/postal-codes/{postal_code}/streets` | Streets and localities in a postal code (paginated) |         |
-| GET    | `/v1/autocomplete?q=`                    | Fast town name suggestions as you type              |         |
-| GET    | `/v1/towns/search?q=`                    | Fuzzy search towns by name (paginated)              |    ✓    |
-| GET    | `/v1/towns/nearest?lat=&lon=`            | Closest towns to a coordinate                       |    ✓    |
-| GET    | `/v1/reverse?lat=&lon=`                  | Town at a coordinate (reverse geocoding)            |         |
-| GET    | `/v1/towns/{ine_code}`                   | A town by its official INE code                     |         |
-| GET    | `/v1/streets/search?q=`                  | Fuzzy search streets, optionally within a city      |         |
-| GET    | `/health`                                | Liveness check, including the database connection   |         |
+| Method | Endpoint                                             | Description                                         | GeoJSON |
+| ------ | ---------------------------------------------------- | --------------------------------------------------- | :-----: |
+| GET    | `/v1/provinces`                                      | All provinces                                       |         |
+| GET    | `/v1/provinces/{province_id}/towns`                  | Towns in a province (paginated)                     |    ✓    |
+| GET    | `/v1/postal-codes/{postal_code}`                     | Towns covered by a postal code                      |         |
+| GET    | `/v1/postal-codes/{postal_code}/streets`             | Streets and localities in a postal code (paginated) |         |
+| GET    | `/v1/autocomplete?q=`                                | Fast town name suggestions as you type              |         |
+| GET    | `/v1/towns/search?q=`                                | Fuzzy search towns by name (paginated)              |    ✓    |
+| GET    | `/v1/towns/nearest?lat=&lon=`                        | Closest towns to a coordinate                       |    ✓    |
+| GET    | `/v1/towns/bbox?min_lat=&min_lon=&max_lat=&max_lon=` | Towns inside a bounding box, larger first           |    ✓    |
+| GET    | `/v1/reverse?lat=&lon=`                              | Town at a coordinate (reverse geocoding)            |         |
+| GET    | `/v1/towns/{ine_code}`                               | A town by its official INE code                     |         |
+| GET    | `/v1/streets/search?q=`                              | Fuzzy search streets, optionally within a city      |         |
+| GET    | `/health`                                            | Liveness check, including the database connection   |         |
 
 All inputs are validated: a malformed postal code or out-of-range coordinate returns `422`, and an unknown postal code or INE code returns `404`. Full parameter documentation is generated by OpenAPI at `/docs`.
 
 ### Pagination
 
-List endpoints accept `limit` and `offset`. `/v1/provinces/{province_id}/towns` also returns the total number of results in the `X-Total-Count` header, so clients can build page controls without fetching everything:
+List endpoints accept `limit` and `offset`. `/v1/provinces/{province_id}/towns` and `/v1/towns/bbox` also return the total number of results in the `X-Total-Count` header, so clients can build page controls or know when a result was truncated:
 
 ```bash
 curl -si "localhost:8000/v1/provinces/9/towns?limit=3&offset=0" | grep -i x-total-count
@@ -167,6 +169,14 @@ curl "localhost:8000/v1/towns/nearest?lat=40.4818&lon=-3.3644&limit=3&radius_km=
 | Alcalá de Henares     | Madrid   | 0.44          |
 | Camarma de Esteruelas | Madrid   | 7.68          |
 | Villalbilla           | Madrid   | 7.85          |
+
+**Towns visible on a map (bounding box):**
+
+```bash
+curl "localhost:8000/v1/towns/bbox?min_lat=40.3&min_lon=-3.9&max_lat=40.6&max_lon=-3.5&limit=3&format=geojson"
+```
+
+Returns the three largest towns in the area, Madrid first, as a GeoJSON `FeatureCollection`, and the total number of towns in the box in `X-Total-Count`.
 
 **GeoJSON for maps:**
 
@@ -246,11 +256,14 @@ A B-tree index with `text_pattern_ops` on `norm(name)` serves prefix matches (`L
 **Nearest-neighbour and reverse geocoding with PostGIS.**
 Each town has a `geography(Point, 4326)` column, *generated* from its latitude and longitude so it can never drift out of sync. A GiST index supports KNN ordering (`<->`), so the closest towns are found without scanning the table. The optional radius uses `ST_DWithin`, and distances are true distances on the globe in km. Reverse geocoding reuses the same query with a single result and a 20 km radius.
 
+**Bounding box search for maps.**
+`/v1/towns/bbox` filters on the latitude and longitude columns (B-tree index) rather than on a `geography` envelope: with `geography`, the box edges are great-circle arcs, so towns near the southern edge would be missed. Results are ranked by size (number of postal codes), so when `limit` truncates a large box the main towns are still shown, and `X-Total-Count` tells the client how many there are in total.
+
 **GeoJSON without a second code path.**
 The same query feeds both formats. With `format=geojson`, the endpoint wraps the results in a `FeatureCollection` (coordinates in GeoJSON's `[lon, lat]` order, every other field in `properties`) and returns it as `application/geo+json`. The default JSON response is still validated by its Pydantic model.
 
 **Stable pagination.**
-Paginated queries use `LIMIT`/`OFFSET` with a total ordering: every `ORDER BY` ends with a unique key, so two towns with the same name never swap places between pages. The total count comes from a separate, cheap `count(DISTINCT ...)` query and is returned in `X-Total-Count`, keeping the response body a plain list for backwards compatibility.
+Paginated queries use `LIMIT`/`OFFSET` with a total ordering: every `ORDER BY` ends with a unique key, so two towns with the same name never swap places between pages. The total count comes from a separate, cheap count query and is returned in `X-Total-Count`, keeping the response body a plain list for backwards compatibility.
 
 **Fully async request path.**
 Endpoints use an `asyncpg` connection pool injected through FastAPI dependencies. Queries are plain, parameterised SQL in a single module, so it is clear what each endpoint runs, with no ORM in between. Responses are typed with Pydantic models, which also drive the OpenAPI docs.
@@ -286,7 +299,7 @@ The data is versioned in [`data/`](data/) as clean CSV files, produced by two on
 pip install -r requirements-dev.txt
 pytest tests/unit           # unit tests, no database needed
 docker compose up -d db
-pytest --cov                # 76 tests (unit + integration) + coverage report
+pytest --cov                # 82 tests (unit + integration) + coverage report
 ruff check . && ruff format --check .
 ```
 
@@ -300,7 +313,7 @@ GitHub Actions runs the linter, the formatting check and the full test suite wit
 | --- | --- |
 | SQL built by string interpolation: **SQL injection** (`x' OR '1'='1` returned every town) | Parameterised queries only, with a test proving the attack is harmless |
 | SQL, HTTP and formatting mixed in each route handler | Routers, services and SQL in separate layers |
-| Coordinates lookup by **exact equality**: almost never matched | True **nearest-town** search and reverse geocoding with distances |
+| Coordinates lookup by **exact equality**: almost never matched | Nearest-town, bounding box and reverse geocoding queries |
 | Accent- and case-sensitive `LIKE '%name%'` | Indexed trigram search, accent- and case-insensitive, typo-tolerant |
 | Whole result sets returned at once | Stable `limit`/`offset` pagination with `X-Total-Count` |
 | JSON only | JSON or GeoJSON, ready to draw on a map |
@@ -310,7 +323,7 @@ GitHub Actions runs the linter, the formatting check and the full test suite wit
 | Latitude and longitude **swapped** in the data | Fixed during migration and covered by a test |
 | No street data | 156,510 streets and localities from Correos |
 | Inconsistent errors, no limits, no logs | Uniform error format, rate limiting, structured logs |
-| No tests | 76 unit and integration tests in CI, coverage tracked on Codecov |
+| No tests | 82 unit and integration tests in CI, coverage tracked on Codecov |
 | DB password and certificates committed to the repo | Configuration from environment variables only |
 
 ## Deployment
