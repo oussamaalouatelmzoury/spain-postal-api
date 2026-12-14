@@ -286,6 +286,25 @@ On startup the API applies an idempotent schema (`CREATE ... IF NOT EXISTS`) and
 **Data integrity in the schema.**
 Composite primary and foreign keys model the many-to-many relation between postal codes and towns. `CHECK` constraints enforce the formats of postal codes (5 digits) and INE codes (11 digits).
 
+## Performance
+
+Every query pattern is backed by an index. [`scripts/benchmark.sql`](scripts/benchmark.sql) runs each one with `EXPLAIN ANALYZE`, first normally and then with index scans disabled for the session (nothing is dropped), so the plans and timings can be compared:
+
+| Query | Index | With index | Without (seq scan) | Speed-up |
+| --- | --- | ---: | ---: | ---: |
+| Fuzzy street search, 156k rows | GIN `pg_trgm` | 5.3 ms | 61.1 ms | ~12× |
+| Streets by postal code | B-tree | 0.38 ms | 9.4 ms | ~25× |
+| Nearest 5 towns (KNN) | GiST `geography` | 0.09 ms | 4.7 ms | ~53× |
+| Autocomplete prefix | B-tree `text_pattern_ops` | 0.45 ms | 8.9 ms | ~20× |
+
+```bash
+docker compose exec -T db psql -U postal -d postal < scripts/benchmark.sql
+```
+
+Measured locally on PostgreSQL 16 + PostGIS 3.4 in Docker (amd64 image emulated on Apple Silicon), taking the third of three runs so caches are warm. Absolute times depend on the machine; the ratios are the point. The script warms up PostGIS first: the first call to a PostGIS function in a session loads the extension library, which otherwise shows up as ~60 ms on the first spatial query.
+
+The KNN index matters most as the table grows: without it, every query computes the distance to all 8,124 towns and sorts them; with it, the GiST index returns the nearest ones directly.
+
 ## Data pipeline
 
 The data is versioned in [`data/`](data/) as clean CSV files, produced by two one-off scripts:
@@ -354,7 +373,7 @@ app/
 ├── request_log.py   # JSON request logs and X-Request-ID
 └── config.py        # Settings from environment
 data/                # Clean CSV datasets (+ raw Correos files)
-scripts/             # One-off data migration scripts
+scripts/             # One-off data migration scripts + query benchmark (benchmark.sql)
 tests/               # pytest: unit/ (no database) + integration suite
 Dockerfile, docker-compose.yml, .github/ (CI + Dependabot)
 ```
