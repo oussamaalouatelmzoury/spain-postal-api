@@ -17,6 +17,7 @@ def setup() -> None:
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
     logger.propagate = False
+    logging.getLogger("uvicorn.access").disabled = True
 
 
 def register(app: FastAPI) -> None:
