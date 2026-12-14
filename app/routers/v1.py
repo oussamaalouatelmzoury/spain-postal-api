@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 
 import asyncpg
-from fastapi import APIRouter, Depends, Path, Query, Response
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 
 from app import db
 from app.geojson import GEOJSON_RESPONSE, geojson_response
@@ -228,6 +228,34 @@ async def nearest_towns(
 ):
     """Return the closest towns to a coordinate, nearest first, with the distance in km."""
     return respond(await towns.nearest(conn, lat, lon, limit, radius_km), fmt)
+
+
+@router.get(
+    "/towns/bbox",
+    response_model=list[Town],
+    tags=["geo"],
+    summary="Towns inside a bounding box",
+    responses={200: {**GEOJSON_RESPONSE[200], "headers": TOTAL_COUNT_HEADER}},
+)
+async def towns_in_bbox(
+    response: Response,
+    conn: Conn,
+    min_lat: LatParam,
+    min_lon: LonParam,
+    max_lat: LatParam,
+    max_lon: LonParam,
+    limit: Annotated[int, Query(ge=1, le=500, description="Maximum results.")] = 200,
+    fmt: FormatParam = "json",
+):
+    """Return the towns inside a rectangle, larger towns first.
+
+    Meant for maps: pass the visible area and draw the result. The total number of towns
+    in the box is in the `X-Total-Count` header, so the client knows when `limit` cut it.
+    """
+    if min_lat >= max_lat or min_lon >= max_lon:
+        raise HTTPException(422, "min_lat and min_lon must be lower than max_lat and max_lon")
+    items, total = await towns.in_bbox(conn, min_lat, min_lon, max_lat, max_lon, limit)
+    return respond(items, fmt, response, total)
 
 
 @router.get(

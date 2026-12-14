@@ -112,3 +112,29 @@ GROUP BY t.province_id, t.town_id, p.name
 ORDER BY count(pc.postal_code) DESC, length(t.name), t.name
 LIMIT $2
 """
+
+BBOX_FILTER = """
+WHERE t.lat BETWEEN $1 AND $3
+  AND t.lon BETWEEN $2 AND $4
+"""
+
+TOWNS_IN_BBOX = (
+    TOWN_SELECT
+    + BBOX_FILTER
+    + """
+GROUP BY t.province_id, t.town_id, p.province_id
+ORDER BY count(pc.postal_code) DESC, t.name, t.town_id
+LIMIT $5
+"""
+)
+
+COUNT_TOWNS_IN_BBOX = (
+    "SELECT count(*) FROM towns t"
+    + BBOX_FILTER
+    + """
+  AND EXISTS (
+    SELECT 1 FROM postal_codes pc
+    WHERE pc.province_id = t.province_id AND pc.town_id = t.town_id
+  )
+"""
+)
