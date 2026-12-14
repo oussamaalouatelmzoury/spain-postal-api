@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL_16-PostGIS_3.4-4169E1?logo=postgresql&logoColor=white)
-![Coverage](https://img.shields.io/badge/coverage-97%25-brightgreen)
+[![codecov](https://codecov.io/gh/oussamaalouatelmzoury/spain-postal-api/branch/main/graph/badge.svg)](https://codecov.io/gh/oussamaalouatelmzoury/spain-postal-api)
 ![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -48,7 +48,7 @@ curl "localhost:8000/v1/towns/search?q=alcala%20enares"   # typo and missing acc
 - **CORS enabled**: callable from any web page (read-only, `GET` only).
 - **Observable**: structured JSON request logs and an `X-Request-ID` header on every response.
 - **Documented**: OpenAPI docs with summaries, parameter descriptions, examples and error responses.
-- **Tested in CI**: 49 integration tests against a real PostGIS database, 97% coverage, enforced minimum of 85%.
+- **Tested in CI**: 49 integration tests against a real PostGIS database, coverage tracked on Codecov, enforced minimum of 85%.
 
 ## Quick start
 
@@ -271,7 +271,7 @@ pytest --cov      # 49 integration tests + coverage report
 ruff check . && ruff format --check .
 ```
 
-The tests call the real endpoints against a real PostGIS database rather than mocks. Coverage is 97% of `app/`, and CI fails if it drops below 85%.
+The tests call the real endpoints against a real PostGIS database rather than mocks. Coverage is reported to [Codecov](https://codecov.io/gh/oussamaalouatelmzoury/spain-postal-api) on every push, and CI fails if it drops below 85%.
 
 GitHub Actions runs the linter, the formatting check and the full test suite with coverage against a PostGIS service container on every push and pull request. Dependabot keeps pip packages, GitHub Actions and the Docker base image up to date.
 
@@ -289,7 +289,7 @@ GitHub Actions runs the linter, the formatting check and the full test suite wit
 | Latitude and longitude **swapped** in the data | Fixed during migration and covered by a test |
 | No street data | 156,510 streets and localities from Correos |
 | Inconsistent errors, no limits, no logs | Uniform error format, rate limiting, structured logs |
-| No tests | 49 integration tests in CI, 97% coverage |
+| No tests | 49 integration tests in CI, coverage tracked on Codecov |
 | DB password and certificates committed to the repo | Configuration from environment variables only |
 
 ## Deployment
@@ -327,7 +327,7 @@ Dockerfile, docker-compose.yml, .github/ (CI + Dependabot)
 
 - **API:** Python 3.13, FastAPI, Pydantic, asyncpg
 - **Database:** PostgreSQL 16, PostGIS 3.4, `pg_trgm`, `unaccent`
-- **Tooling:** Docker Compose, pytest, pytest-cov, Ruff, GitHub Actions, Dependabot
+- **Tooling:** Docker Compose, pytest, pytest-cov, Ruff, GitHub Actions, Codecov, Dependabot
 
 ## License
 
