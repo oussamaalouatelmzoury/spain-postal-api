@@ -4,6 +4,7 @@ import asyncpg
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from app import db, queries
+from app.geojson import GEOJSON_RESPONSE, geojson_response
 from app.rate_limit import rate_limit
 from app.schemas import NearbyTown, PostalCode, Province, Street, Suggestion, Town
 
@@ -40,6 +41,10 @@ LonParam = Annotated[
         description="Longitude in Spain (Canary Islands included).",
         examples=[-0.3763],
     ),
+]
+FormatParam = Annotated[
+    Literal["json", "geojson"],
+    Query(alias="format", description="`geojson` returns a GeoJSON FeatureCollection."),
 ]
 
 
@@ -79,11 +84,15 @@ async def list_provinces(conn: Conn):
     response_model=list[Town],
     tags=["provinces"],
     summary="Towns in a province",
+    responses=GEOJSON_RESPONSE,
 )
-async def towns_in_province(conn: Conn, province_id: ProvinceIdParam):
+async def towns_in_province(conn: Conn, province_id: ProvinceIdParam, fmt: FormatParam = "json"):
     """Return every town in a province, sorted by name, with its postal codes."""
     rows = await conn.fetch(queries.TOWNS_BY_PROVINCE, province_id)
-    return [to_town(r) for r in rows]
+    towns = [to_town(r) for r in rows]
+    if fmt == "geojson":
+        return geojson_response(towns)
+    return towns
 
 
 # --- Postal codes ------------------------------------------------------------
@@ -161,7 +170,11 @@ async def autocomplete(
 
 
 @router.get(
-    "/towns/search", response_model=list[Town], tags=["towns"], summary="Search towns by name"
+    "/towns/search",
+    response_model=list[Town],
+    tags=["towns"],
+    summary="Search towns by name",
+    responses=GEOJSON_RESPONSE,
 )
 async def search_towns(
     conn: Conn,
@@ -178,10 +191,14 @@ async def search_towns(
         int | None, Query(ge=1, le=52, description="Only towns in this province.")
     ] = None,
     limit: Annotated[int, Query(ge=1, le=50, description="Maximum results.")] = 10,
+    fmt: FormatParam = "json",
 ):
     """Fuzzy search: exact matches first, then names starting with `q`, then the most similar."""
     rows = await conn.fetch(queries.SEARCH_TOWNS, q, province_id, limit)
-    return [to_town(r) for r in rows]
+    towns = [to_town(r) for r in rows]
+    if fmt == "geojson":
+        return geojson_response(towns)
+    return towns
 
 
 @router.get(
@@ -189,6 +206,7 @@ async def search_towns(
     response_model=list[NearbyTown],
     tags=["towns"],
     summary="Nearest towns to a point",
+    responses=GEOJSON_RESPONSE,
 )
 async def nearest_towns(
     conn: Conn,
@@ -198,10 +216,14 @@ async def nearest_towns(
     radius_km: Annotated[
         float | None, Query(gt=0, le=200, description="Only towns within this distance, in km.")
     ] = None,
+    fmt: FormatParam = "json",
 ):
     """Return the closest towns to a coordinate, nearest first, with the distance in km."""
     rows = await conn.fetch(queries.NEAREST_TOWNS, lat, lon, limit, radius_km)
-    return [{**to_town(r), "distance_km": round(r["distance_km"], 2)} for r in rows]
+    towns = [{**to_town(r), "distance_km": round(r["distance_km"], 2)} for r in rows]
+    if fmt == "geojson":
+        return geojson_response(towns)
+    return towns
 
 
 @router.get(
