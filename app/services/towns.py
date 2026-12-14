@@ -21,15 +21,19 @@ def to_nearby_town(r) -> dict:
     return {**to_town(r), "distance_km": round(r["distance_km"], 2)}
 
 
-async def in_province(conn: asyncpg.Connection, province_id: int) -> list[dict]:
-    rows = await conn.fetch(queries.TOWNS_BY_PROVINCE, province_id)
-    return [to_town(r) for r in rows]
+async def in_province(
+    conn: asyncpg.Connection, province_id: int, limit: int, offset: int
+) -> tuple[list[dict], int]:
+    """Return one page of towns in a province and the total number of towns."""
+    rows = await conn.fetch(queries.TOWNS_BY_PROVINCE, province_id, limit, offset)
+    total = await conn.fetchval(queries.COUNT_TOWNS_BY_PROVINCE, province_id)
+    return [to_town(r) for r in rows], total
 
 
 async def search(
-    conn: asyncpg.Connection, q: str, province_id: int | None, limit: int
+    conn: asyncpg.Connection, q: str, province_id: int | None, limit: int, offset: int
 ) -> list[dict]:
-    rows = await conn.fetch(queries.SEARCH_TOWNS, q, province_id, limit)
+    rows = await conn.fetch(queries.SEARCH_TOWNS, q, province_id, limit, offset)
     return [to_town(r) for r in rows]
 
 
