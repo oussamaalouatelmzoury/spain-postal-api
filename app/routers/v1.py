@@ -1,7 +1,7 @@
 from typing import Annotated, Literal
 
 import asyncpg
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, Path, Query, Response
 
 from app import db
 from app.geojson import GEOJSON_RESPONSE, geojson_response
@@ -47,6 +47,11 @@ FormatParam = Annotated[
     Literal["json", "geojson"],
     Query(alias="format", description="`geojson` returns a GeoJSON FeatureCollection."),
 ]
+OffsetParam = Annotated[int, Query(ge=0, description="Number of results to skip.")]
+
+TOTAL_COUNT_HEADER = {
+    "X-Total-Count": {"description": "Total number of results", "schema": {"type": "integer"}}
+}
 
 
 async def get_conn():
@@ -57,8 +62,18 @@ async def get_conn():
 Conn = Annotated[asyncpg.Connection, Depends(get_conn)]
 
 
-def respond(items: list[dict], fmt: str):
-    return geojson_response(items) if fmt == "geojson" else items
+def respond(
+    items: list[dict], fmt: str, response: Response | None = None, total: int | None = None
+):
+    """Return items as JSON or GeoJSON, adding X-Total-Count when a total is given."""
+    if fmt == "geojson":
+        result = geojson_response(items)
+        if total is not None:
+            result.headers["X-Total-Count"] = str(total)
+        return result
+    if response is not None and total is not None:
+        response.headers["X-Total-Count"] = str(total)
+    return items
 
 
 # --- Provinces ---------------------------------------------------------------
@@ -77,11 +92,22 @@ async def list_provinces(conn: Conn):
     response_model=list[Town],
     tags=["provinces"],
     summary="Towns in a province",
-    responses=GEOJSON_RESPONSE,
+    responses={200: {**GEOJSON_RESPONSE[200], "headers": TOTAL_COUNT_HEADER}},
 )
-async def towns_in_province(conn: Conn, province_id: ProvinceIdParam, fmt: FormatParam = "json"):
-    """Return every town in a province, sorted by name, with its postal codes."""
-    return respond(await towns.in_province(conn, province_id), fmt)
+async def towns_in_province(
+    response: Response,
+    conn: Conn,
+    province_id: ProvinceIdParam,
+    limit: Annotated[int, Query(ge=1, le=500, description="Page size.")] = 100,
+    offset: OffsetParam = 0,
+    fmt: FormatParam = "json",
+):
+    """Return the towns in a province, sorted by name, with their postal codes.
+
+    Paginated with `limit` and `offset`; the total is in the `X-Total-Count` header.
+    """
+    items, total = await towns.in_province(conn, province_id, limit, offset)
+    return respond(items, fmt, response, total)
 
 
 # --- Postal codes ------------------------------------------------------------
@@ -116,7 +142,7 @@ async def streets_in_postal_code(
         Query(description="Only streets (in a city) or only localities (villages, hamlets)."),
     ] = None,
     limit: Annotated[int, Query(ge=1, le=200, description="Page size.")] = 50,
-    offset: Annotated[int, Query(ge=0, description="Number of results to skip.")] = 0,
+    offset: OffsetParam = 0,
 ):
     """Return the streets and localities in a postal code, sorted by name and paginated."""
     return await postal_codes.streets(conn, postal_code, kind, limit, offset)
@@ -173,10 +199,14 @@ async def search_towns(
         int | None, Query(ge=1, le=52, description="Only towns in this province.")
     ] = None,
     limit: Annotated[int, Query(ge=1, le=50, description="Maximum results.")] = 10,
+    offset: OffsetParam = 0,
     fmt: FormatParam = "json",
 ):
-    """Fuzzy search: exact matches first, then names starting with `q`, then the most similar."""
-    return respond(await towns.search(conn, q, province_id, limit), fmt)
+    """Fuzzy search: exact matches first, then names starting with `q`, then the most similar.
+
+    Paginated with `limit` and `offset`.
+    """
+    return respond(await towns.search(conn, q, province_id, limit, offset), fmt)
 
 
 @router.get(

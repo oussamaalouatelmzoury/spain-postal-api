@@ -22,6 +22,12 @@ REST API for Spain's postal geography: **every postal code, town, province and s
 - Accent-insensitive, typo-tolerant search
 - Nearest-town and reverse geocoding with PostGIS
 - Prefix autocomplete for search boxes
+- GeoJSON output (`format=geojson`) for maps
+
+**Pagination:** list endpoints accept `limit` and `offset`; province towns also return
+the total in the `X-Total-Count` header.
+
+**Caching:** responses carry an `ETag`; send it back in `If-None-Match` to get `304 Not Modified`.
 
 **Rate limit:** 60 requests per minute per IP on `/v1`. Past that, `429` with `Retry-After`.
 """
@@ -38,24 +44,25 @@ TAGS = [
 app = FastAPI(
     title="Spain Postal API",
     description=DESCRIPTION,
-    version="2.5.0",
+    version="2.6.0",
     contact={"name": "Oussama Alouat", "url": "https://github.com/oussamaalouatelmzoury"},
     license_info={"name": "MIT", "url": "https://opensource.org/licenses/MIT"},
     openapi_tags=TAGS,
     lifespan=lifespan,
 )
 
+errors.register(app)
+caching.register(app)
+request_log.register(app)
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
     allow_methods=["GET"],
     allow_headers=["*"],
-    expose_headers=["X-Request-ID", "Retry-After"],
+    expose_headers=["X-Request-ID", "Retry-After", "ETag", "X-Total-Count"],
 )
 
-errors.register(app)
-caching.register(app)
-request_log.register(app)
 app.include_router(v1.router)
 
 

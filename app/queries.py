@@ -14,9 +14,14 @@ TOWNS_BY_PROVINCE = (
     + """
 WHERE t.province_id = $1
 GROUP BY t.province_id, t.town_id, p.province_id
-ORDER BY t.name
+ORDER BY t.name, t.town_id
+LIMIT $2 OFFSET $3
 """
 )
+
+COUNT_TOWNS_BY_PROVINCE = """
+SELECT count(DISTINCT town_id) FROM postal_codes WHERE province_id = $1
+"""
 
 TOWN_BY_INE = (
     TOWN_SELECT
@@ -47,8 +52,8 @@ GROUP BY t.province_id, t.town_id, p.province_id
 ORDER BY (norm(t.name) = norm($1)) DESC,
          (norm(t.name) LIKE norm($1) || '%') DESC,
          similarity(norm(t.name), norm($1)) DESC,
-         t.name
-LIMIT $3
+         t.name, t.town_id
+LIMIT $3 OFFSET $4
 """
 )
 
