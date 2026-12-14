@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
 
-from app import db, errors
+from app import db, errors, request_log
 from app.routers import v1
 
 
@@ -45,6 +45,7 @@ app = FastAPI(
 )
 
 errors.register(app)
+request_log.register(app)
 app.include_router(v1.router)
 
 
