@@ -49,3 +49,5 @@ CREATE INDEX IF NOT EXISTS streets_postal_code_idx ON streets (postal_code);
 CREATE INDEX IF NOT EXISTS streets_name_trgm_idx ON streets USING gin (norm(name) gin_trgm_ops);
 
 CREATE INDEX IF NOT EXISTS towns_name_prefix_idx ON towns (norm(name) text_pattern_ops);
+
+CREATE INDEX IF NOT EXISTS towns_lat_lon_idx ON towns (lat, lon);
