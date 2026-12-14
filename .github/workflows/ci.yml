@@ -39,4 +39,4 @@ jobs:
           ruff format --check .
 
       - name: Tests
-        run: pytest -v
+        run: pytest -v --cov

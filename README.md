@@ -4,10 +4,11 @@
 ![Python](https://img.shields.io/badge/python-3.13-3776AB?logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-async-009688?logo=fastapi&logoColor=white)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL_16-PostGIS_3.4-4169E1?logo=postgresql&logoColor=white)
+![Coverage](https://img.shields.io/badge/coverage-97%25-brightgreen)
 ![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-A REST API for Spain's postal geography: every postal code, town, province and street, with typo-tolerant search and nearest-town geo queries.
+A REST API for Spain's postal geography: every postal code, town, province and street, with typo-tolerant search, autocomplete, nearest-town and reverse geocoding queries.
 
 It is a ground-up rewrite of a 2019 Node.js + MySQL service, rebuilt on FastAPI, asyncpg and PostgreSQL + PostGIS.
 
@@ -35,16 +36,16 @@ curl "localhost:8000/v1/towns/search?q=alcala%20enares"   # typo and missing acc
 
 - **Postal code lookup**: which towns and streets a postal code covers.
 - **Fuzzy town and street search**: ignores accents and case, tolerates typos, and ranks the best match first.
+- **Autocomplete**: prefix suggestions as you type, with larger towns ranked first.
 - **Nearest towns**: the closest towns to any coordinate, with distance in km and an optional search radius.
 - **Reverse geocoding**: the town at any coordinate in Spain, within 20 km.
-- **Autocomplete**: prefix suggestions as you type, with larger towns ranked first.
 - **Complete dataset**: 52 provinces, 8,124 towns, 14,665 postal code ↔ town links and 156,510 streets and localities.
 - **Zero-setup data**: the database schema is created and the data loaded automatically on first start.
+- **Uniform error format**: every error returns the same JSON shape with a stable `code`.
 - **Rate limited**: 60 requests per minute per IP on `/v1` (returns `429` with `Retry-After`), using the real client IP behind the proxy.
-- **Consistent errors**: every error, from validation to rate limiting, shares one JSON format.
-- **Structured logs**: one JSON line per request (method, path, status, duration, IP) and an `X-Request-ID` header to trace any response back to its log line.
-- **Self-documenting**: every endpoint, parameter and error is described in the OpenAPI docs, with working examples.
-- **Tested and linted in CI**: 36 integration tests run against a real PostGIS database on every push.
+- **Observable**: structured JSON request logs and an `X-Request-ID` header on every response.
+- **Documented**: OpenAPI docs with summaries, parameter descriptions, examples and error responses.
+- **Tested in CI**: 37 integration tests against a real PostGIS database, 97% coverage, enforced minimum of 85%.
 
 ## Quick start
 
@@ -70,10 +71,10 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 
-uvicorn app.main:app --reload
+fastapi dev app/main.py
 ```
 
-Run `uvicorn` from the repository root: the CSV files are read from `data/`.
+Run it from the repository root: the CSV files are read from `data/`.
 The connection string is read from `DATABASE_URL` (default `postgresql://postal:postal@localhost:5433/postal`).
 
 </details>
@@ -98,30 +99,32 @@ All inputs are validated: a malformed postal code or out-of-range coordinate ret
 
 ### Errors
 
-Errors share one format, whatever the status code:
+Every error has the same shape:
 
 ```json
-{ "error": { "code": "not_found", "message": "Postal code 99999 not found" } }
+{ "error": { "code": "not_found", "message": "Postal code not found" } }
 ```
 
-| Status | `code`             | When                                                              |
-| ------ | ------------------ | ----------------------------------------------------------------- |
-| 422    | `validation_error` | Invalid parameters; `details` lists each invalid field            |
-| 404    | `not_found`        | Unknown postal code, INE code or route, or no town near the point |
-| 429    | `rate_limited`     | Over 60 requests per minute; see the `Retry-After` header         |
-| 500    | `internal_error`   | Unexpected server error                                           |
+Validation errors also list the invalid fields:
 
 ```json
 {
   "error": {
     "code": "validation_error",
-    "message": "Invalid request parameters",
-    "details": [{ "field": "postal_code", "message": "String should match pattern '^\\d{5}$'" }]
+    "message": "Invalid request",
+    "details": [{ "field": "lat", "message": "Input should be less than or equal to 44" }]
   }
 }
 ```
 
-Every response, including errors, carries an `X-Request-ID` header. Send your own `X-Request-ID` and the API reuses it, so a request can be traced across services.
+| Status | `code`               |
+| ------ | -------------------- |
+| 400    | `bad_request`        |
+| 404    | `not_found`          |
+| 405    | `method_not_allowed` |
+| 422    | `validation_error`   |
+| 429    | `rate_limited`       |
+| 500    | `internal_error`     |
 
 ### Examples
 
@@ -137,17 +140,14 @@ curl "localhost:8000/v1/towns/nearest?lat=40.4818&lon=-3.3644&limit=3&radius_km=
 | Camarma de Esteruelas | Madrid   | 7.68          |
 | Villalbilla           | Madrid   | 7.85          |
 
-**Street search within a city:**
+**Reverse geocoding:**
 
 ```bash
-curl "localhost:8000/v1/streets/search?q=gran%20via&city=madrid&limit=2"
+curl "localhost:8000/v1/reverse?lat=39.4699&lon=-0.3763"
 ```
 
 ```json
-[
-  { "postal_code": "28013", "name": "GRAN VIA", "street_type": null, "kind": "street", "city": "Madrid" },
-  { "postal_code": "28032", "name": "GRAN VIA DEL ESTE", "street_type": "Avenida", "kind": "street", "city": "Madrid" }
-]
+{ "name": "València", "ine_code": "46250000000", "province": { "id": 46, "name": "Valencia/València" }, "distance_km": 0.61 }
 ```
 
 **Autocomplete as you type:**
@@ -164,6 +164,19 @@ curl "localhost:8000/v1/autocomplete?q=val&limit=3"
 ]
 ```
 
+**Street search within a city:**
+
+```bash
+curl "localhost:8000/v1/streets/search?q=gran%20via&city=madrid&limit=2"
+```
+
+```json
+[
+  { "postal_code": "28013", "name": "GRAN VIA", "street_type": null, "kind": "street", "city": "Madrid" },
+  { "postal_code": "28032", "name": "GRAN VIA DEL ESTE", "street_type": "Avenida", "kind": "street", "city": "Madrid" }
+]
+```
+
 ## Technical highlights
 
 **Accent-insensitive, typo-tolerant search that stays fast.**
@@ -172,20 +185,20 @@ Names are normalised with an `IMMUTABLE` SQL function, `norm()` (`lower(unaccent
 **Autocomplete ranked by town size.**
 A B-tree index with `text_pattern_ops` on `norm(name)` serves prefix matches (`LIKE 'val%'`). With no population data in the dataset, suggestions are ranked by the number of postal codes per town as a proxy for size, so typing `val` suggests València and Valladolid before small villages.
 
-**Nearest-neighbour geo queries with PostGIS.**
-Each town has a `geography(Point, 4326)` column, *generated* from its latitude and longitude so it can never drift out of sync. A GiST index supports KNN ordering (`<->`), so the closest towns are found without scanning the table. The optional radius uses `ST_DWithin`, and distances are true distances on the globe in km.
+**Nearest-neighbour and reverse geocoding with PostGIS.**
+Each town has a `geography(Point, 4326)` column, *generated* from its latitude and longitude so it can never drift out of sync. A GiST index supports KNN ordering (`<->`), so the closest towns are found without scanning the table. The optional radius uses `ST_DWithin`, and distances are true distances on the globe in km. Reverse geocoding reuses the same query with a single result and a 20 km radius.
 
 **Fully async request path.**
 Endpoints use an `asyncpg` connection pool injected through FastAPI dependencies. Queries are plain, parameterised SQL in a single module, so it is clear what each endpoint runs, with no ORM in between. Responses are typed with Pydantic models, which also drive the OpenAPI docs.
 
+**Uniform errors.**
+Exception handlers turn every `HTTPException` and validation error into the same `{"error": {...}}` envelope, keeping headers such as `Retry-After`. Clients can switch on a stable `code` instead of parsing messages.
+
 **Rate limiting without extra infrastructure.**
 A FastAPI dependency on the `/v1` router keeps a sliding window of request timestamps per client IP and returns `429` past 60 requests per minute. `FORWARDED_ALLOW_IPS` lets uvicorn read the real client IP from the proxy's `X-Forwarded-For` header. It is in-memory, which fits a single instance; several replicas would need a shared store such as Redis.
 
-**One error format for every failure.**
-Exception handlers for Starlette's `HTTPException` (which also covers unknown routes) and for request validation errors wrap every error in the same `{"error": {"code", "message"}}` envelope, keeping response headers such as `Retry-After`. Clients can branch on a stable `code` instead of parsing status-specific bodies.
-
-**Observable in production.**
-An HTTP middleware writes one JSON log line per request with its method, path, status, duration and client IP, and tags each response with an `X-Request-ID`. The log is written in a `finally` block, so requests that crash are still recorded, as `500`. Health checks are left out to keep the logs free of noise.
+**Structured request logs.**
+A middleware writes one JSON line per request (method, path, status, duration, client IP) and returns an `X-Request-ID` header. An incoming `X-Request-ID` is reused, so a request can be traced across services.
 
 **Self-initialising database.**
 On startup the API applies an idempotent schema (`CREATE ... IF NOT EXISTS`) and, if the tables are empty, bulk-loads the CSV data with PostgreSQL `COPY` inside a transaction. A fresh environment needs no migration or seed step.
@@ -205,23 +218,27 @@ The data is versioned in [`data/`](data/) as clean CSV files, produced by two on
 ```bash
 pip install -r requirements-dev.txt
 docker compose up -d db
-pytest            # 36 integration tests
+pytest --cov      # 37 integration tests + coverage report
 ruff check . && ruff format --check .
 ```
 
-The tests call the real endpoints against a real PostGIS database rather than mocks. GitHub Actions runs the linter, the formatting check and the full test suite against a PostGIS service container on every push and pull request.
+The tests call the real endpoints against a real PostGIS database rather than mocks. Coverage is 97% of `app/`, and CI fails if it drops below 85%.
+
+GitHub Actions runs the linter, the formatting check and the full test suite with coverage against a PostGIS service container on every push and pull request. Dependabot keeps pip packages, GitHub Actions and the Docker base image up to date.
 
 ## What changed from v1 (2019)
 
 | v1 — Node.js + Express + MySQL | v2 — FastAPI + asyncpg + PostGIS |
 | --- | --- |
 | SQL built by string interpolation: **SQL injection** (`x' OR '1'='1` returned every town) | Parameterised queries only, with a test proving the attack is harmless |
-| Coordinates lookup by **exact equality**: almost never matched | True **nearest-town** search with distances and an optional radius |
+| Coordinates lookup by **exact equality**: almost never matched | True **nearest-town** search and reverse geocoding with distances |
 | Accent- and case-sensitive `LIKE '%name%'` | Indexed trigram search, accent- and case-insensitive, typo-tolerant |
 | A new MySQL connection opened and closed on **every request** | Async connection pool |
 | Manual setup with MySQL Workbench and SQL dumps | `docker compose up`: schema and data load automatically |
 | Latitude and longitude **swapped** in the data | Fixed during migration and covered by a test |
 | No street data | 156,510 streets and localities from Correos |
+| Inconsistent errors, no limits, no logs | Uniform error format, rate limiting, structured logs |
+| No tests | 37 integration tests in CI, 97% coverage |
 | DB password and certificates committed to the repo | Configuration from environment variables only |
 
 ## Deployment
@@ -237,27 +254,27 @@ The live demo runs on free tiers, no credit card required:
 
 ```text
 app/
-├── main.py          # App factory, OpenAPI metadata, lifespan (pool + schema/data init), /health
+├── main.py          # App, OpenAPI metadata, lifespan (pool + schema/data init), /health
 ├── routers/v1.py    # Versioned /v1 endpoints
 ├── queries.py       # All SQL, parameterised
 ├── schemas.py       # Pydantic response models
 ├── schema.sql       # Tables, constraints, indexes, extensions
 ├── db.py            # asyncpg pool and CSV bulk loading
-├── errors.py        # Uniform JSON error responses
-├── request_log.py   # JSON access logs and X-Request-ID
+├── errors.py        # Uniform JSON error format
 ├── rate_limit.py    # Per-IP sliding-window rate limiter
+├── request_log.py   # JSON request logs and X-Request-ID
 └── config.py        # Settings from environment
 data/                # Clean CSV datasets (+ raw Correos files)
 scripts/             # One-off data migration scripts
 tests/               # pytest integration suite
-Dockerfile, docker-compose.yml, .github/workflows/ci.yml
+Dockerfile, docker-compose.yml, .github/ (CI + Dependabot)
 ```
 
 ## Tech stack
 
 - **API:** Python 3.13, FastAPI, Pydantic, asyncpg
 - **Database:** PostgreSQL 16, PostGIS 3.4, `pg_trgm`, `unaccent`
-- **Tooling:** Docker Compose, pytest, Ruff, GitHub Actions
+- **Tooling:** Docker Compose, pytest, pytest-cov, Ruff, GitHub Actions, Dependabot
 
 ## License
 
