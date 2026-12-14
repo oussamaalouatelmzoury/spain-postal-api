@@ -12,7 +12,9 @@ A REST API for Spain's postal geography: every postal code, town, province and s
 
 It is a ground-up rewrite of a 2019 Node.js + MySQL service, rebuilt on FastAPI, asyncpg and PostgreSQL + PostGIS.
 
-**Live demo:** <https://spain-postal-api.onrender.com/docs> — try it in the browser, no setup needed.
+**Interactive map:** <https://oussamaalouatelmzoury.github.io/spain-postal-api/> — search towns or postal codes, pan the map to load the towns in view, click anywhere for reverse geocoding.
+
+**API docs:** <https://spain-postal-api.onrender.com/docs> — try every endpoint in the browser, no setup needed.
 (Hosted on Render's free tier with a Neon Postgres database; the first request after a long idle period can take a few seconds.)
 
 ```bash
@@ -47,7 +49,7 @@ curl "localhost:8000/v1/towns/search?q=alcala%20enares"   # typo and missing acc
 - **Uniform error format**: every error returns the same JSON shape with a stable `code`.
 - **HTTP caching**: `ETag` and `Cache-Control` on every `/v1` response; clients that send `If-None-Match` get `304 Not Modified` with no body.
 - **Rate limited**: 60 requests per minute per IP on `/v1` (returns `429` with `Retry-After`), using the real client IP behind the proxy.
-- **CORS enabled**: callable from any web page (read-only, `GET` only).
+- **CORS enabled**: callable from any web page (read-only, `GET` only), as the demo map does.
 - **Observable**: structured JSON request logs and an `X-Request-ID` header on every response.
 - **Documented**: OpenAPI docs with summaries, parameter descriptions, examples and error responses.
 - **Tested in CI**: 82 unit and integration tests (integration against a real PostGIS database), coverage tracked on Codecov, enforced minimum of 85%.
@@ -242,6 +244,16 @@ curl "localhost:8000/v1/streets/search?q=gran%20via&city=madrid&limit=2"
 ]
 ```
 
+## Demo map
+
+[`docs/index.html`](docs/index.html) is a single static page, served by GitHub Pages, that uses the live API from the browser (CORS):
+
+- **Pan and zoom**: calls `/v1/towns/bbox?format=geojson` with the visible area and draws the result with Leaflet. Fewer, larger towns when zoomed out; more when zoomed in.
+- **One search box**: letters call `/v1/autocomplete`; five digits call `/v1/postal-codes/{postal_code}`.
+- **Click anywhere**: `/v1/reverse` finds the town at that point.
+
+Requests are debounced to stay inside the rate limit, and a request counter discards stale responses when the map moves faster than the API answers.
+
 ## Technical highlights
 
 **Layered design.**
@@ -316,6 +328,7 @@ The data is versioned in [`data/`](data/) as clean CSV files, produced by two on
 
 ```bash
 pip install -r requirements-dev.txt
+pre-commit install          # Ruff and file checks before every commit
 pytest tests/unit           # unit tests, no database needed
 docker compose up -d db
 pytest --cov                # 82 tests (unit + integration) + coverage report
@@ -324,7 +337,7 @@ ruff check . && ruff format --check .
 
 Unit tests cover the services, the GeoJSON conversion and the caching middleware in isolation, with no database. Integration tests call the real endpoints against a real PostGIS database rather than mocks. Coverage is reported to [Codecov](https://codecov.io/gh/oussamaalouatelmzoury/spain-postal-api) on every push, and CI fails if it drops below 85%.
 
-GitHub Actions runs the linter, the formatting check and the full test suite with coverage against a PostGIS service container on every push and pull request. Dependabot keeps pip packages, GitHub Actions and the Docker base image up to date.
+GitHub Actions runs the linter, the formatting check and the full test suite with coverage against a PostGIS service container on every push and pull request. [pre-commit](https://pre-commit.com) runs Ruff and basic file checks locally before every commit, so formatting issues never reach CI. Dependabot keeps pip packages, GitHub Actions and the Docker base image up to date.
 
 ## What changed from v1 (2019)
 
@@ -335,7 +348,7 @@ GitHub Actions runs the linter, the formatting check and the full test suite wit
 | Coordinates lookup by **exact equality**: almost never matched | Nearest-town, bounding box and reverse geocoding queries |
 | Accent- and case-sensitive `LIKE '%name%'` | Indexed trigram search, accent- and case-insensitive, typo-tolerant |
 | Whole result sets returned at once | Stable `limit`/`offset` pagination with `X-Total-Count` |
-| JSON only | JSON or GeoJSON, ready to draw on a map |
+| JSON only | JSON or GeoJSON, and a live demo map |
 | No caching | `ETag` + `Cache-Control`, `304 Not Modified` |
 | A new MySQL connection opened and closed on **every request** | Async connection pool |
 | Manual setup with MySQL Workbench and SQL dumps | `docker compose up`: schema and data load automatically |
@@ -347,10 +360,11 @@ GitHub Actions runs the linter, the formatting check and the full test suite wit
 
 ## Deployment
 
-The live demo runs on free tiers, no credit card required:
+Everything runs on free tiers, no credit card required:
 
 - **API:** [Render](https://render.com) web service built from the `Dockerfile`, auto-deployed on every push.
 - **Database:** [Neon](https://neon.tech) serverless PostgreSQL (Frankfurt) with PostGIS, `pg_trgm` and `unaccent`.
+- **Demo map:** GitHub Pages, served from `docs/` on `main`.
 - The data is loaded once from a local machine; on later starts the API finds the tables populated and skips the load.
 - The asyncpg pool closes idle connections after 60 s so it never reuses a connection Neon has already dropped while suspended.
 
@@ -372,17 +386,19 @@ app/
 ├── rate_limit.py    # Per-IP sliding-window rate limiter
 ├── request_log.py   # JSON request logs and X-Request-ID
 └── config.py        # Settings from environment
+docs/                # Interactive Leaflet demo (GitHub Pages)
 data/                # Clean CSV datasets (+ raw Correos files)
 scripts/             # One-off data migration scripts + query benchmark (benchmark.sql)
 tests/               # pytest: unit/ (no database) + integration suite
-Dockerfile, docker-compose.yml, .github/ (CI + Dependabot)
+Dockerfile, docker-compose.yml, .pre-commit-config.yaml, .github/ (CI + Dependabot)
 ```
 
 ## Tech stack
 
 - **API:** Python 3.13, FastAPI, Pydantic, asyncpg
 - **Database:** PostgreSQL 16, PostGIS 3.4, `pg_trgm`, `unaccent`
-- **Tooling:** Docker Compose, pytest, pytest-cov, Ruff, GitHub Actions, Codecov, Dependabot
+- **Demo:** Leaflet, OpenStreetMap tiles, GitHub Pages
+- **Tooling:** Docker Compose, pytest, pytest-cov, Ruff, pre-commit, GitHub Actions, Codecov, Dependabot
 
 ## License
 
