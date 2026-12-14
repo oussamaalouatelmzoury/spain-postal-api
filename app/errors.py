@@ -3,6 +3,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.exceptions import NotFoundError
+
 CODES = {
     400: "bad_request",
     404: "not_found",
@@ -35,6 +37,11 @@ async def validation_error(request: Request, exc: RequestValidationError) -> JSO
     return JSONResponse(error_body(422, "Invalid request parameters", details), status_code=422)
 
 
+async def not_found(request: Request, exc: NotFoundError) -> JSONResponse:
+    return JSONResponse(error_body(404, str(exc)), status_code=404)
+
+
 def register(app: FastAPI) -> None:
     app.add_exception_handler(StarletteHTTPException, http_error)
     app.add_exception_handler(RequestValidationError, validation_error)
+    app.add_exception_handler(NotFoundError, not_found)
