@@ -47,6 +47,7 @@ curl "localhost:8000/v1/towns/search?q=alcala%20enares"   # typo and missing acc
 - **Observable**: structured JSON request logs and an `X-Request-ID` header on every response.
 - **Documented**: OpenAPI docs with summaries, parameter descriptions, examples and error responses.
 - **Tested in CI**: 42 integration tests against a real PostGIS database, 97% coverage, enforced minimum of 85%.
+- **CORS enabled**: callable from any web page (read-only, `GET` only).
 
 ## Quick start
 
