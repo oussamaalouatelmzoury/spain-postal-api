@@ -42,8 +42,9 @@ curl "localhost:8000/v1/towns/search?q=alcala%20enares"   # typo and missing acc
 - **Zero-setup data**: the database schema is created and the data loaded automatically on first start.
 - **Rate limited**: 60 requests per minute per IP on `/v1` (returns `429` with `Retry-After`), using the real client IP behind the proxy.
 - **Consistent errors**: every error, from validation to rate limiting, shares one JSON format.
+- **Structured logs**: one JSON line per request (method, path, status, duration, IP) and an `X-Request-ID` header to trace any response back to its log line.
 - **Self-documenting**: every endpoint, parameter and error is described in the OpenAPI docs, with working examples.
-- **Tested and linted in CI**: 33 integration tests run against a real PostGIS database on every push.
+- **Tested and linted in CI**: 36 integration tests run against a real PostGIS database on every push.
 
 ## Quick start
 
@@ -120,6 +121,8 @@ Errors share one format, whatever the status code:
 }
 ```
 
+Every response, including errors, carries an `X-Request-ID` header. Send your own `X-Request-ID` and the API reuses it, so a request can be traced across services.
+
 ### Examples
 
 **Nearest towns within 10 km of a point:**
@@ -181,6 +184,9 @@ A FastAPI dependency on the `/v1` router keeps a sliding window of request times
 **One error format for every failure.**
 Exception handlers for Starlette's `HTTPException` (which also covers unknown routes) and for request validation errors wrap every error in the same `{"error": {"code", "message"}}` envelope, keeping response headers such as `Retry-After`. Clients can branch on a stable `code` instead of parsing status-specific bodies.
 
+**Observable in production.**
+An HTTP middleware writes one JSON log line per request with its method, path, status, duration and client IP, and tags each response with an `X-Request-ID`. The log is written in a `finally` block, so requests that crash are still recorded, as `500`. Health checks are left out to keep the logs free of noise.
+
 **Self-initialising database.**
 On startup the API applies an idempotent schema (`CREATE ... IF NOT EXISTS`) and, if the tables are empty, bulk-loads the CSV data with PostgreSQL `COPY` inside a transaction. A fresh environment needs no migration or seed step.
 
@@ -199,7 +205,7 @@ The data is versioned in [`data/`](data/) as clean CSV files, produced by two on
 ```bash
 pip install -r requirements-dev.txt
 docker compose up -d db
-pytest            # 33 integration tests
+pytest            # 36 integration tests
 ruff check . && ruff format --check .
 ```
 
@@ -238,6 +244,7 @@ app/
 ├── schema.sql       # Tables, constraints, indexes, extensions
 ├── db.py            # asyncpg pool and CSV bulk loading
 ├── errors.py        # Uniform JSON error responses
+├── request_log.py   # JSON access logs and X-Request-ID
 ├── rate_limit.py    # Per-IP sliding-window rate limiter
 └── config.py        # Settings from environment
 data/                # Clean CSV datasets (+ raw Correos files)
