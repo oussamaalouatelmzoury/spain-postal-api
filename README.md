@@ -43,11 +43,12 @@ curl "localhost:8000/v1/towns/search?q=alcala%20enares"   # typo and missing acc
 - **Complete dataset**: 52 provinces, 8,124 towns, 14,665 postal code ↔ town links and 156,510 streets and localities.
 - **Zero-setup data**: the database schema is created and the data loaded automatically on first start.
 - **Uniform error format**: every error returns the same JSON shape with a stable `code`.
+- **HTTP caching**: `ETag` and `Cache-Control` on every `/v1` response; clients that send `If-None-Match` get `304 Not Modified` with no body.
 - **Rate limited**: 60 requests per minute per IP on `/v1` (returns `429` with `Retry-After`), using the real client IP behind the proxy.
+- **CORS enabled**: callable from any web page (read-only, `GET` only).
 - **Observable**: structured JSON request logs and an `X-Request-ID` header on every response.
 - **Documented**: OpenAPI docs with summaries, parameter descriptions, examples and error responses.
-- **Tested in CI**: 42 integration tests against a real PostGIS database, 97% coverage, enforced minimum of 85%.
-- **CORS enabled**: callable from any web page (read-only, `GET` only).
+- **Tested in CI**: 49 integration tests against a real PostGIS database, 97% coverage, enforced minimum of 85%.
 
 ## Quick start
 
@@ -127,6 +128,19 @@ Validation errors also list the invalid fields:
 | 422    | `validation_error`   |
 | 429    | `rate_limited`       |
 | 500    | `internal_error`     |
+
+### Caching
+
+Every successful `/v1` response carries an `ETag` and `Cache-Control: public, max-age=86400`:
+
+```bash
+curl -si "localhost:8000/v1/provinces" | grep -iE "etag|cache-control"
+# etag: "408e26c2422b0dd86a7078ab36381b59"
+# cache-control: public, max-age=86400
+
+curl -si -H 'If-None-Match: "408e26c2422b0dd86a7078ab36381b59"' "localhost:8000/v1/provinces" | head -1
+# HTTP/1.1 304 Not Modified
+```
 
 ### Examples
 
@@ -226,6 +240,9 @@ Endpoints use an `asyncpg` connection pool injected through FastAPI dependencies
 **Uniform errors.**
 Exception handlers turn every `HTTPException` and validation error into the same `{"error": {...}}` envelope, keeping headers such as `Retry-After`. Clients can switch on a stable `code` instead of parsing messages.
 
+**HTTP caching with ETags.**
+The dataset rarely changes, so a middleware hashes each successful `/v1` response into an `ETag` and adds `Cache-Control: public, max-age=86400`. A client that sends the ETag back in `If-None-Match` gets an empty `304 Not Modified`, which saves bandwidth and lets browsers and CDNs cache responses. Errors and `/health` are never cached.
+
 **Rate limiting without extra infrastructure.**
 A FastAPI dependency on the `/v1` router keeps a sliding window of request timestamps per client IP and returns `429` past 60 requests per minute. `FORWARDED_ALLOW_IPS` lets uvicorn read the real client IP from the proxy's `X-Forwarded-For` header. It is in-memory, which fits a single instance; several replicas would need a shared store such as Redis.
 
@@ -233,7 +250,7 @@ A FastAPI dependency on the `/v1` router keeps a sliding window of request times
 A middleware writes one JSON line per request (method, path, status, duration, client IP) and returns an `X-Request-ID` header. An incoming `X-Request-ID` is reused, so a request can be traced across services.
 
 **Self-initialising database.**
-On startup the API applies an idempotent schema (`CREATE ... IF NOT EXISTS`) and, if the tables are empty, bulk-loads the CSV data with PostgreSQL `COPY` inside a transaction. A fresh environment needs no migration or seed step.
+On startup the API applies an idempotent schema (`CREATE ... IF NOT EXISTS`) and, if the tables are empty, bulk-loads the CSV data with PostgreSQL `COPY`, all inside one transaction. A Postgres advisory lock (`pg_advisory_xact_lock`) makes sure only one process initialises at a time, so several instances can start together safely. A fresh environment needs no migration or seed step.
 
 **Data integrity in the schema.**
 Composite primary and foreign keys model the many-to-many relation between postal codes and towns. `CHECK` constraints enforce the formats of postal codes (5 digits) and INE codes (11 digits).
@@ -250,7 +267,7 @@ The data is versioned in [`data/`](data/) as clean CSV files, produced by two on
 ```bash
 pip install -r requirements-dev.txt
 docker compose up -d db
-pytest --cov      # 42 integration tests + coverage report
+pytest --cov      # 49 integration tests + coverage report
 ruff check . && ruff format --check .
 ```
 
@@ -266,12 +283,13 @@ GitHub Actions runs the linter, the formatting check and the full test suite wit
 | Coordinates lookup by **exact equality**: almost never matched | True **nearest-town** search and reverse geocoding with distances |
 | Accent- and case-sensitive `LIKE '%name%'` | Indexed trigram search, accent- and case-insensitive, typo-tolerant |
 | JSON only | JSON or GeoJSON, ready to draw on a map |
+| No caching | `ETag` + `Cache-Control`, `304 Not Modified` |
 | A new MySQL connection opened and closed on **every request** | Async connection pool |
 | Manual setup with MySQL Workbench and SQL dumps | `docker compose up`: schema and data load automatically |
 | Latitude and longitude **swapped** in the data | Fixed during migration and covered by a test |
 | No street data | 156,510 streets and localities from Correos |
 | Inconsistent errors, no limits, no logs | Uniform error format, rate limiting, structured logs |
-| No tests | 42 integration tests in CI, 97% coverage |
+| No tests | 49 integration tests in CI, 97% coverage |
 | DB password and certificates committed to the repo | Configuration from environment variables only |
 
 ## Deployment
@@ -287,16 +305,18 @@ The live demo runs on free tiers, no credit card required:
 
 ```text
 app/
-├── main.py          # App, OpenAPI metadata, lifespan (pool + schema/data init), /health
+├── main.py          # App, OpenAPI metadata, middleware, lifespan, /health
 ├── routers/v1.py    # Versioned /v1 endpoints
 ├── queries.py       # All SQL, parameterised
 ├── schemas.py       # Pydantic response models
 ├── schema.sql       # Tables, constraints, indexes, extensions
-├── db.py            # asyncpg pool and CSV bulk loading
+├── db.py            # asyncpg pool, locked schema init and CSV bulk loading
+├── caching.py       # ETag + Cache-Control, 304 Not Modified
 ├── geojson.py       # GeoJSON FeatureCollection responses
 ├── errors.py        # Uniform JSON error format
 ├── rate_limit.py    # Per-IP sliding-window rate limiter
-└── request_log.py   # JSON request logs and X-Request-ID
+├── request_log.py   # JSON request logs and X-Request-ID
+└── config.py        # Settings from environment
 data/                # Clean CSV datasets (+ raw Correos files)
 scripts/             # One-off data migration scripts
 tests/               # pytest integration suite

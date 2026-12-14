@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import RedirectResponse
 
-from app import db, errors, request_log
+from app import caching, db, errors, request_log
 from app.routers import v1
 
 
@@ -54,6 +54,7 @@ app.add_middleware(
 )
 
 errors.register(app)
+caching.register(app)
 request_log.register(app)
 app.include_router(v1.router)
 
