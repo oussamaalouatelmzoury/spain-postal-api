@@ -8,7 +8,7 @@
 ![Docker](https://img.shields.io/badge/docker-compose-2496ED?logo=docker&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-A REST API for Spain's postal geography: every postal code, town, province and street, with typo-tolerant search, autocomplete, nearest-town and reverse geocoding queries.
+A REST API for Spain's postal geography: every postal code, town, province and street, with typo-tolerant search, autocomplete, nearest-town and reverse geocoding queries, and GeoJSON output for maps.
 
 It is a ground-up rewrite of a 2019 Node.js + MySQL service, rebuilt on FastAPI, asyncpg and PostgreSQL + PostGIS.
 
@@ -39,13 +39,14 @@ curl "localhost:8000/v1/towns/search?q=alcala%20enares"   # typo and missing acc
 - **Autocomplete**: prefix suggestions as you type, with larger towns ranked first.
 - **Nearest towns**: the closest towns to any coordinate, with distance in km and an optional search radius.
 - **Reverse geocoding**: the town at any coordinate in Spain, within 20 km.
+- **GeoJSON output**: add `format=geojson` to town list endpoints to get a `FeatureCollection` ready for Leaflet, Mapbox or QGIS.
 - **Complete dataset**: 52 provinces, 8,124 towns, 14,665 postal code ↔ town links and 156,510 streets and localities.
 - **Zero-setup data**: the database schema is created and the data loaded automatically on first start.
 - **Uniform error format**: every error returns the same JSON shape with a stable `code`.
 - **Rate limited**: 60 requests per minute per IP on `/v1` (returns `429` with `Retry-After`), using the real client IP behind the proxy.
 - **Observable**: structured JSON request logs and an `X-Request-ID` header on every response.
 - **Documented**: OpenAPI docs with summaries, parameter descriptions, examples and error responses.
-- **Tested in CI**: 37 integration tests against a real PostGIS database, 97% coverage, enforced minimum of 85%.
+- **Tested in CI**: 42 integration tests against a real PostGIS database, 97% coverage, enforced minimum of 85%.
 
 ## Quick start
 
@@ -81,19 +82,19 @@ The connection string is read from `DATABASE_URL` (default `postgresql://postal:
 
 ## API
 
-| Method | Endpoint                                 | Description                                         |
-| ------ | ---------------------------------------- | --------------------------------------------------- |
-| GET    | `/v1/provinces`                          | All provinces                                       |
-| GET    | `/v1/provinces/{province_id}/towns`      | Towns in a province                                 |
-| GET    | `/v1/postal-codes/{postal_code}`         | Towns covered by a postal code                      |
-| GET    | `/v1/postal-codes/{postal_code}/streets` | Streets and localities in a postal code (paginated) |
-| GET    | `/v1/autocomplete?q=`                    | Fast town name suggestions as you type              |
-| GET    | `/v1/towns/search?q=`                    | Fuzzy search towns by name                          |
-| GET    | `/v1/towns/nearest?lat=&lon=`            | Closest towns to a coordinate                       |
-| GET    | `/v1/reverse?lat=&lon=`                  | Town at a coordinate (reverse geocoding)            |
-| GET    | `/v1/towns/{ine_code}`                   | A town by its official INE code                     |
-| GET    | `/v1/streets/search?q=`                  | Fuzzy search streets, optionally within a city      |
-| GET    | `/health`                                | Liveness check, including the database connection   |
+| Method | Endpoint                                 | Description                                         | GeoJSON |
+| ------ | ---------------------------------------- | --------------------------------------------------- | :-----: |
+| GET    | `/v1/provinces`                          | All provinces                                       |         |
+| GET    | `/v1/provinces/{province_id}/towns`      | Towns in a province                                 |    ✓    |
+| GET    | `/v1/postal-codes/{postal_code}`         | Towns covered by a postal code                      |         |
+| GET    | `/v1/postal-codes/{postal_code}/streets` | Streets and localities in a postal code (paginated) |         |
+| GET    | `/v1/autocomplete?q=`                    | Fast town name suggestions as you type              |         |
+| GET    | `/v1/towns/search?q=`                    | Fuzzy search towns by name                          |    ✓    |
+| GET    | `/v1/towns/nearest?lat=&lon=`            | Closest towns to a coordinate                       |    ✓    |
+| GET    | `/v1/reverse?lat=&lon=`                  | Town at a coordinate (reverse geocoding)            |         |
+| GET    | `/v1/towns/{ine_code}`                   | A town by its official INE code                     |         |
+| GET    | `/v1/streets/search?q=`                  | Fuzzy search streets, optionally within a city      |         |
+| GET    | `/health`                                | Liveness check, including the database connection   |         |
 
 All inputs are validated: a malformed postal code or out-of-range coordinate returns `422`, and an unknown postal code or INE code returns `404`. Full parameter documentation is generated by OpenAPI at `/docs`.
 
@@ -102,7 +103,7 @@ All inputs are validated: a malformed postal code or out-of-range coordinate ret
 Every error has the same shape:
 
 ```json
-{ "error": { "code": "not_found", "message": "Postal code not found" } }
+{ "error": { "code": "not_found", "message": "Postal code 99999 not found" } }
 ```
 
 Validation errors also list the invalid fields:
@@ -140,15 +141,42 @@ curl "localhost:8000/v1/towns/nearest?lat=40.4818&lon=-3.3644&limit=3&radius_km=
 | Camarma de Esteruelas | Madrid   | 7.68          |
 | Villalbilla           | Madrid   | 7.85          |
 
+**GeoJSON for maps:**
+
+```bash
+curl "localhost:8000/v1/towns/nearest?lat=39.4699&lon=-0.3763&limit=3&format=geojson"
+```
+
+```json
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [-0.37565717, 39.47534441] },
+      "properties": {
+        "name": "València",
+        "ine_code": "46250000000",
+        "province": { "id": 46, "name": "Valencia/València" },
+        "postal_codes": ["46001", "46002", "..."],
+        "distance_km": 0.61
+      }
+    },
+    { "type": "Feature", "geometry": { "...": "..." }, "properties": { "name": "Mislata", "distance_km": 3.59 } },
+    { "type": "Feature", "geometry": { "...": "..." }, "properties": { "name": "Alboraia/Alboraya", "distance_km": 4.06 } }
+  ]
+}
+```
+
+The response has the `application/geo+json` content type and can be passed straight to `L.geoJSON(...)` in Leaflet or pasted into [geojson.io](https://geojson.io).
+
 **Reverse geocoding:**
 
 ```bash
 curl "localhost:8000/v1/reverse?lat=39.4699&lon=-0.3763"
 ```
 
-```json
-{ "name": "València", "ine_code": "46250000000", "province": { "id": 46, "name": "Valencia/València" }, "distance_km": 0.61 }
-```
+Returns València, 0.61 km away. A point in the sea returns `404`, and a point outside Spain returns `422`.
 
 **Autocomplete as you type:**
 
@@ -188,6 +216,9 @@ A B-tree index with `text_pattern_ops` on `norm(name)` serves prefix matches (`L
 **Nearest-neighbour and reverse geocoding with PostGIS.**
 Each town has a `geography(Point, 4326)` column, *generated* from its latitude and longitude so it can never drift out of sync. A GiST index supports KNN ordering (`<->`), so the closest towns are found without scanning the table. The optional radius uses `ST_DWithin`, and distances are true distances on the globe in km. Reverse geocoding reuses the same query with a single result and a 20 km radius.
 
+**GeoJSON without a second code path.**
+The same query feeds both formats. With `format=geojson`, the endpoint wraps the results in a `FeatureCollection` (coordinates in GeoJSON's `[lon, lat]` order, every other field in `properties`) and returns it as `application/geo+json`. The default JSON response is still validated by its Pydantic model.
+
 **Fully async request path.**
 Endpoints use an `asyncpg` connection pool injected through FastAPI dependencies. Queries are plain, parameterised SQL in a single module, so it is clear what each endpoint runs, with no ORM in between. Responses are typed with Pydantic models, which also drive the OpenAPI docs.
 
@@ -218,7 +249,7 @@ The data is versioned in [`data/`](data/) as clean CSV files, produced by two on
 ```bash
 pip install -r requirements-dev.txt
 docker compose up -d db
-pytest --cov      # 37 integration tests + coverage report
+pytest --cov      # 42 integration tests + coverage report
 ruff check . && ruff format --check .
 ```
 
@@ -233,12 +264,13 @@ GitHub Actions runs the linter, the formatting check and the full test suite wit
 | SQL built by string interpolation: **SQL injection** (`x' OR '1'='1` returned every town) | Parameterised queries only, with a test proving the attack is harmless |
 | Coordinates lookup by **exact equality**: almost never matched | True **nearest-town** search and reverse geocoding with distances |
 | Accent- and case-sensitive `LIKE '%name%'` | Indexed trigram search, accent- and case-insensitive, typo-tolerant |
+| JSON only | JSON or GeoJSON, ready to draw on a map |
 | A new MySQL connection opened and closed on **every request** | Async connection pool |
 | Manual setup with MySQL Workbench and SQL dumps | `docker compose up`: schema and data load automatically |
 | Latitude and longitude **swapped** in the data | Fixed during migration and covered by a test |
 | No street data | 156,510 streets and localities from Correos |
 | Inconsistent errors, no limits, no logs | Uniform error format, rate limiting, structured logs |
-| No tests | 37 integration tests in CI, 97% coverage |
+| No tests | 42 integration tests in CI, 97% coverage |
 | DB password and certificates committed to the repo | Configuration from environment variables only |
 
 ## Deployment
@@ -260,10 +292,10 @@ app/
 ├── schemas.py       # Pydantic response models
 ├── schema.sql       # Tables, constraints, indexes, extensions
 ├── db.py            # asyncpg pool and CSV bulk loading
+├── geojson.py       # GeoJSON FeatureCollection responses
 ├── errors.py        # Uniform JSON error format
 ├── rate_limit.py    # Per-IP sliding-window rate limiter
-├── request_log.py   # JSON request logs and X-Request-ID
-└── config.py        # Settings from environment
+└── request_log.py   # JSON request logs and X-Request-ID
 data/                # Clean CSV datasets (+ raw Correos files)
 scripts/             # One-off data migration scripts
 tests/               # pytest integration suite
