@@ -1,5 +1,7 @@
 def test_nearest_as_geojson(client):
-    r = client.get("/v1/towns/nearest", params={"lat": 39.4699, "lon": -0.3763, "format": "geojson"})
+    r = client.get(
+        "/v1/towns/nearest", params={"lat": 39.4699, "lon": -0.3763, "format": "geojson"}
+    )
     assert r.status_code == 200
     assert r.headers["content-type"] == "application/geo+json"
     body = r.json()
