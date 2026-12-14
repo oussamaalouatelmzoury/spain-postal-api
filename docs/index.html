@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spain Postal API · Live demo</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <style>
+    :root { --fg: #1d1d1b; --muted: #6b6b66; --accent: #c8102e; --card: #fff; --border: #e5e5e0; --soft: #f3f3ef; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body { font: 15px/1.45 system-ui, -apple-system, sans-serif; color: var(--fg); }
+    #map { position: fixed; inset: 0; }
+
+    .card {
+      position: absolute; z-index: 1000; top: 12px; left: 12px; width: 360px;
+      max-height: calc(100% - 80px); overflow: auto;
+      background: var(--card); border-radius: 14px; box-shadow: 0 4px 24px rgba(0,0,0,.14);
+      padding: 14px;
+    }
+    @media (max-width: 600px) { .card { left: 12px; right: 12px; width: auto; max-height: 55%; } }
+
+    .brand { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .brand b { font-size: 1.05rem; }
+    .brand a { color: var(--accent); font-size: .8rem; text-decoration: none; margin-left: 8px; }
+
+    .search { position: relative; }
+    #q { width: 100%; padding: 11px 12px; border: 1px solid var(--border); border-radius: 10px; font: inherit; background: var(--soft); }
+    #q:focus { outline: 2px solid var(--accent); outline-offset: -1px; background: #fff; }
+    #results { list-style: none; margin: 6px 0 0; padding: 0; }
+    #results:empty { display: none; }
+    #results li { padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+    #results li:hover { background: var(--soft); }
+    #results li.note { cursor: default; color: var(--muted); font-size: .85rem; }
+    #results li.note:hover { background: none; }
+    .muted, #results small { color: var(--muted); }
+
+    #info:empty { display: none; }
+    #info { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+    .info-head { display: flex; justify-content: space-between; align-items: start; gap: 8px; }
+    #info h2 { margin: 0; font-size: 1.2rem; line-height: 1.2; }
+    .close { border: 0; background: var(--soft); border-radius: 50%; width: 28px; height: 28px; cursor: pointer; font-size: 14px; flex: none; }
+    #info dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; margin: 12px 0 0; font-size: .9rem; }
+    #info dt { color: var(--muted); }
+    #info dd { margin: 0; }
+    .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+    .chip { background: var(--soft); border-radius: 6px; padding: 1px 7px; font: 12px ui-monospace, monospace; }
+
+    .hint { margin: 10px 0 0; font-size: .8rem; color: var(--muted); }
+
+    #pill {
+      position: absolute; z-index: 1000; left: 12px; bottom: 24px;
+      background: rgba(255,255,255,.92); border-radius: 999px; padding: 5px 12px;
+      font-size: .8rem; box-shadow: 0 2px 10px rgba(0,0,0,.12);
+    }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <div class="card">
+    <div class="brand">
+      <b>Spain Postal API</b>
+      <span>
+        <a href="https://spain-postal-api.onrender.com/docs">API docs</a>
+        <a href="https://github.com/oussamaalouatelmzoury/spain-postal-api">GitHub</a>
+      </span>
+    </div>
+
+    <div class="search">
+      <input id="q" placeholder="Town name or postal code" autocomplete="off" aria-label="Search a town or postal code">
+      <ul id="results"></ul>
+    </div>
+
+    <div id="info"></div>
+
+    <p class="hint" id="hint">Pan the map to load the towns in view. Click a dot for its details, or anywhere else to find the nearest town.</p>
+  </div>
+
+  <div id="pill">Loading…</div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script>
+    const API = "https://spain-postal-api.onrender.com/v1";
+
+    const map = L.map("map", { zoomControl: false, preferCanvas: true }).setView([40.2, -3.7], 6);
+    L.control.zoom({ position: "topright" }).addTo(map);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 18,
+      attribution: "&copy; OpenStreetMap contributors",
+    }).addTo(map);
+    const townsLayer = L.layerGroup().addTo(map);
+
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const clamp = (v, min, max) => Math.min(Math.max(v, min), max);
+
+    // One helper for every call: timing, cold-start notice and the uniform error format
+    async function api(path) {
+      const t0 = performance.now();
+      const slow = setTimeout(() => ($("pill").textContent = "Waking up the free server…"), 1500);
+      try {
+        const r = await fetch(API + path);
+        const body = await r.json();
+        const ms = Math.round(performance.now() - t0);
+        if (!r.ok) throw new Error(body.error?.message || r.statusText);
+        return { body, headers: r.headers, ms };
+      } finally {
+        clearTimeout(slow);
+      }
+    }
+
+    // --- Town details --------------------------------------------------------
+    function showTown(t, distanceKm = null) {
+      const chips = t.postal_codes.map((c) => `<span class="chip">${esc(c)}</span>`).join("");
+      const coords = t.lat != null ? `${t.lat.toFixed(5)}, ${t.lon.toFixed(5)}` : "—";
+      $("info").innerHTML = `
+        <div class="info-head">
+          <div>
+            <h2>${esc(t.name)}</h2>
+            <div class="muted">${esc(t.province.name)}</div>
+          </div>
+          <button class="close" aria-label="Close" onclick="closeInfo()">✕</button>
+        </div>
+        <dl>
+          ${distanceKm != null ? `<dt>Distance</dt><dd>${distanceKm} km from the click</dd>` : ""}
+          <dt>INE code</dt><dd>${esc(t.ine_code)}</dd>
+          <dt>Coordinates</dt><dd>${coords}</dd>
+          <dt>Postal codes</dt><dd><div class="chips">${chips}</div></dd>
+        </dl>`;
+      $("hint").hidden = true;
+    }
+
+    function closeInfo() {
+      $("info").innerHTML = "";
+      $("hint").hidden = false;
+      map.closePopup();
+    }
+
+    function selectTown(t) {
+      $("results").innerHTML = "";
+      showTown(t);
+      if (t.lat != null) {
+        map.flyTo([t.lat, t.lon], 12);
+        L.popup().setLatLng([t.lat, t.lon]).setContent(`<b>${esc(t.name)}</b>`).openOn(map);
+      }
+    }
+
+    // --- Towns in view (bounding box, GeoJSON) --------------------------------
+
+    // Small dots that grow slowly with the number of postal codes and with the zoom level
+    function dotRadius(postalCodes) {
+      const base = map.getZoom() <= 7 ? 2.5 : map.getZoom() <= 10 ? 3.5 : 5;
+      return base + Math.min(Math.log2(postalCodes), 4);
+    }
+
+    // Fewer dots when zoomed out, more when zoomed in
+    function bboxLimit() {
+      const z = map.getZoom();
+      return z <= 6 ? 80 : z <= 8 ? 150 : 300;
+    }
+
+    let bboxRequest = 0;
+
+    async function loadVisibleTowns() {
+      const b = map.getBounds();
+      const box = {
+        min_lat: clamp(b.getSouth(), 27, 44), max_lat: clamp(b.getNorth(), 27, 44),
+        min_lon: clamp(b.getWest(), -19, 5), max_lon: clamp(b.getEast(), -19, 5),
+      };
+      if (box.min_lat >= box.max_lat || box.min_lon >= box.max_lon) {
+        townsLayer.clearLayers();
+        $("pill").textContent = "Outside Spain";
+        return;
+      }
+      const params = new URLSearchParams({
+        ...Object.fromEntries(Object.entries(box).map(([k, v]) => [k, v.toFixed(4)])),
+        limit: bboxLimit(),
+        format: "geojson",
+      });
+
+      const id = ++bboxRequest;
+      const { body, headers, ms } = await api(`/towns/bbox?${params}`);
+      if (id !== bboxRequest) return; // a newer pan already replaced this one
+
+      townsLayer.clearLayers();
+      L.geoJSON(body, {
+        pointToLayer: (f, latlng) => L.circleMarker(latlng, {
+          radius: dotRadius(f.properties.postal_codes.length),
+          color: "#fff", weight: 1,                       // white edge so dots stay separate
+          fillColor: "#c8102e", fillOpacity: 0.85,
+        }),
+        onEachFeature: (f, layer) => {
+          layer.bindTooltip(esc(f.properties.name));
+          layer.on("click", (ev) => {
+            L.DomEvent.stopPropagation(ev); // don't also trigger reverse geocoding
+            const [lon, lat] = f.geometry.coordinates;
+            showTown({ ...f.properties, lat, lon });
+          });
+        },
+      }).addTo(townsLayer);
+
+      const total = Number(headers.get("X-Total-Count"));
+      $("pill").textContent = `${body.features.length} of ${total.toLocaleString()} towns in view · ${ms} ms`;
+    }
+
+    let panTimer;
+    map.on("moveend", () => {
+      clearTimeout(panTimer);
+      panTimer = setTimeout(() => loadVisibleTowns().catch((e) => ($("pill").textContent = e.message)), 300);
+    });
+
+    // --- One search box: town names or postal codes ---------------------------
+    let found = {}; // towns from the last postal code lookup, by INE code
+
+    function renderResults(html) {
+      $("results").innerHTML = html;
+    }
+
+    async function searchTowns(q) {
+      const { body } = await api(`/autocomplete?q=${encodeURIComponent(q)}&limit=8`);
+      renderResults(
+        body.length
+          ? body.map((s) => `<li data-ine="${s.ine_code}">${esc(s.name)} <small>${esc(s.province)}</small></li>`).join("")
+          : `<li class="note">No towns start with “${esc(q)}”</li>`
+      );
+    }
+
+    async function searchPostalCode(cp) {
+      try {
+        const { body } = await api(`/postal-codes/${cp}`);
+        found = Object.fromEntries(body.towns.map((t) => [t.ine_code, t]));
+        if (body.towns.length === 1) return selectTown(body.towns[0]);
+
+        renderResults(
+          `<li class="note">${cp} covers ${body.towns.length} towns in ${esc(body.province.name)}</li>` +
+          body.towns.map((t) => `<li data-ine="${t.ine_code}" data-found="1">${esc(t.name)}</li>`).join("")
+        );
+        const points = body.towns.filter((t) => t.lat != null).map((t) => [t.lat, t.lon]);
+        if (points.length) map.flyToBounds(points, { maxZoom: 12, padding: [60, 60] });
+      } catch (err) {
+        renderResults(`<li class="note">${esc(err.message)}</li>`);
+      }
+    }
+
+    let typeTimer;
+    $("q").addEventListener("input", (e) => {
+      clearTimeout(typeTimer);
+      const q = e.target.value.trim();
+      if (/^\d+$/.test(q)) {
+        if (q.length < 5) return renderResults(`<li class="note">Postal codes have 5 digits</li>`);
+        typeTimer = setTimeout(() => searchPostalCode(q.slice(0, 5)), 150);
+      } else if (q.length >= 2) {
+        typeTimer = setTimeout(() => searchTowns(q).catch((err) => renderResults(`<li class="note">${esc(err.message)}</li>`)), 200);
+      } else {
+        renderResults("");
+      }
+    });
+
+    $("results").addEventListener("click", async (e) => {
+      const li = e.target.closest("li[data-ine]");
+      if (!li) return;
+      const town = li.dataset.found ? found[li.dataset.ine] : (await api(`/towns/${li.dataset.ine}`)).body;
+      selectTown(town);
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { renderResults(""); closeInfo(); }
+    });
+
+    // --- Click on the map: reverse geocoding ---------------------------------
+    map.on("click", async (e) => {
+      renderResults("");
+      const lat = e.latlng.lat.toFixed(5);
+      const lon = e.latlng.lng.toFixed(5);
+      const popup = L.popup().setLatLng(e.latlng).setContent("…").openOn(map);
+      try {
+        const { body: t } = await api(`/reverse?lat=${lat}&lon=${lon}`);
+        popup.setContent(`<b>${esc(t.name)}</b><br>${t.distance_km} km away`);
+        showTown(t, t.distance_km);
+      } catch (err) {
+        popup.setContent(esc(err.message));
+        closeInfo();
+      }
+    });
+
+    loadVisibleTowns().catch((e) => ($("pill").textContent = e.message));
+  </script>
+</body>
+</html>
