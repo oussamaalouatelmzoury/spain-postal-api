@@ -1,12 +1,13 @@
 from typing import Annotated, Literal
 
 import asyncpg
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, Path, Query
 
-from app import db, queries
+from app import db
 from app.geojson import GEOJSON_RESPONSE, geojson_response
 from app.rate_limit import rate_limit
 from app.schemas import NearbyTown, PostalCode, Province, Street, Suggestion, Town
+from app.services import postal_codes, provinces, streets, towns
 
 RATE_LIMITED = {429: {"description": "Rate limit exceeded: 60 requests per minute per IP"}}
 
@@ -56,15 +57,8 @@ async def get_conn():
 Conn = Annotated[asyncpg.Connection, Depends(get_conn)]
 
 
-def to_town(r: asyncpg.Record) -> dict:
-    return {
-        "name": r["name"],
-        "ine_code": r["ine_code"],
-        "province": {"id": r["province_id"], "name": r["province_name"]},
-        "lat": r["lat"],
-        "lon": r["lon"],
-        "postal_codes": list(r["postal_codes"]),
-    }
+def respond(items: list[dict], fmt: str):
+    return geojson_response(items) if fmt == "geojson" else items
 
 
 # --- Provinces ---------------------------------------------------------------
@@ -75,8 +69,7 @@ def to_town(r: asyncpg.Record) -> dict:
 )
 async def list_provinces(conn: Conn):
     """Return the 52 Spanish provinces, sorted by name."""
-    rows = await conn.fetch(queries.PROVINCES)
-    return [{"id": r["province_id"], "name": r["name"]} for r in rows]
+    return await provinces.list_all(conn)
 
 
 @router.get(
@@ -88,11 +81,7 @@ async def list_provinces(conn: Conn):
 )
 async def towns_in_province(conn: Conn, province_id: ProvinceIdParam, fmt: FormatParam = "json"):
     """Return every town in a province, sorted by name, with its postal codes."""
-    rows = await conn.fetch(queries.TOWNS_BY_PROVINCE, province_id)
-    towns = [to_town(r) for r in rows]
-    if fmt == "geojson":
-        return geojson_response(towns)
-    return towns
+    return respond(await towns.in_province(conn, province_id), fmt)
 
 
 # --- Postal codes ------------------------------------------------------------
@@ -110,12 +99,7 @@ async def get_postal_code(conn: Conn, postal_code: PostalCodeParam):
 
     A postal code can cover several towns, and each town lists all its postal codes.
     """
-    rows = await conn.fetch(queries.TOWNS_BY_POSTAL_CODE, postal_code)
-    if not rows:
-        raise HTTPException(404, f"Postal code {postal_code} not found")
-
-    towns = [to_town(r) for r in rows]
-    return {"postal_code": postal_code, "province": towns[0]["province"], "towns": towns}
+    return await postal_codes.get(conn, postal_code)
 
 
 @router.get(
@@ -135,8 +119,7 @@ async def streets_in_postal_code(
     offset: Annotated[int, Query(ge=0, description="Number of results to skip.")] = 0,
 ):
     """Return the streets and localities in a postal code, sorted by name and paginated."""
-    rows = await conn.fetch(queries.STREETS_BY_POSTAL_CODE, postal_code, kind, limit, offset)
-    return [dict(r) for r in rows]
+    return await postal_codes.streets(conn, postal_code, kind, limit, offset)
 
 
 # --- Towns (fixed paths first, {ine_code} last) ------------------------------
@@ -165,8 +148,7 @@ async def autocomplete(
 
     Lightweight response, meant to be called on every keystroke of a search box.
     """
-    rows = await conn.fetch(queries.AUTOCOMPLETE_TOWNS, q, limit)
-    return [dict(r) for r in rows]
+    return await towns.autocomplete(conn, q, limit)
 
 
 @router.get(
@@ -194,11 +176,7 @@ async def search_towns(
     fmt: FormatParam = "json",
 ):
     """Fuzzy search: exact matches first, then names starting with `q`, then the most similar."""
-    rows = await conn.fetch(queries.SEARCH_TOWNS, q, province_id, limit)
-    towns = [to_town(r) for r in rows]
-    if fmt == "geojson":
-        return geojson_response(towns)
-    return towns
+    return respond(await towns.search(conn, q, province_id, limit), fmt)
 
 
 @router.get(
@@ -219,11 +197,7 @@ async def nearest_towns(
     fmt: FormatParam = "json",
 ):
     """Return the closest towns to a coordinate, nearest first, with the distance in km."""
-    rows = await conn.fetch(queries.NEAREST_TOWNS, lat, lon, limit, radius_km)
-    towns = [{**to_town(r), "distance_km": round(r["distance_km"], 2)} for r in rows]
-    if fmt == "geojson":
-        return geojson_response(towns)
-    return towns
+    return respond(await towns.nearest(conn, lat, lon, limit, radius_km), fmt)
 
 
 @router.get(
@@ -235,10 +209,7 @@ async def nearest_towns(
 )
 async def get_town(conn: Conn, ine_code: IneCodeParam):
     """Return a town by its official INE (Spanish statistics office) code."""
-    row = await conn.fetchrow(queries.TOWN_BY_INE, ine_code)
-    if row is None:
-        raise HTTPException(404, f"Town {ine_code} not found")
-    return to_town(row)
+    return await towns.by_ine_code(conn, ine_code)
 
 
 # --- Streets -----------------------------------------------------------------
@@ -270,8 +241,7 @@ async def search_streets(
     limit: Annotated[int, Query(ge=1, le=50, description="Maximum results.")] = 10,
 ):
     """Fuzzy search over 156,510 streets and localities, with their postal codes."""
-    rows = await conn.fetch(queries.SEARCH_STREETS, q, city, limit)
-    return [dict(r) for r in rows]
+    return await streets.search(conn, q, city, limit)
 
 
 # --- Geo ---------------------------------------------------------------------
@@ -286,9 +256,4 @@ async def search_streets(
 )
 async def reverse_geocode(conn: Conn, lat: LatParam, lon: LonParam):
     """Return the town at a coordinate: the nearest one within 20 km."""
-    rows = await conn.fetch(queries.NEAREST_TOWNS, lat, lon, 1, 20)
-    if not rows:
-        raise HTTPException(404, "No town within 20 km of this point")
-
-    r = rows[0]
-    return {**to_town(r), "distance_km": round(r["distance_km"], 2)}
+    return await towns.reverse(conn, lat, lon)

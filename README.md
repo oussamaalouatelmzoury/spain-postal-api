@@ -48,7 +48,7 @@ curl "localhost:8000/v1/towns/search?q=alcala%20enares"   # typo and missing acc
 - **CORS enabled**: callable from any web page (read-only, `GET` only).
 - **Observable**: structured JSON request logs and an `X-Request-ID` header on every response.
 - **Documented**: OpenAPI docs with summaries, parameter descriptions, examples and error responses.
-- **Tested in CI**: 62 unit and integration tests (integration against a real PostGIS database), coverage tracked on Codecov, enforced minimum of 85%.
+- **Tested in CI**: 69 unit and integration tests (integration against a real PostGIS database), coverage tracked on Codecov, enforced minimum of 85%.
 
 ## Quick start
 
@@ -114,7 +114,7 @@ Validation errors also list the invalid fields:
 {
   "error": {
     "code": "validation_error",
-    "message": "Invalid request",
+    "message": "Invalid request parameters",
     "details": [{ "field": "lat", "message": "Input should be less than or equal to 44" }]
   }
 }
@@ -222,6 +222,9 @@ curl "localhost:8000/v1/streets/search?q=gran%20via&city=madrid&limit=2"
 
 ## Technical highlights
 
+**Layered design.**
+Routers only handle HTTP: parameter validation, response models and output format (JSON or GeoJSON). The logic lives in plain async functions in `app/services/`, which take a connection, run the SQL and raise domain errors such as `NotFoundError`; an exception handler maps those to the uniform `404` response. Services know nothing about HTTP, so they are unit tested with a fake connection and no database.
+
 **Accent-insensitive, typo-tolerant search that stays fast.**
 Names are normalised with an `IMMUTABLE` SQL function, `norm()` (`lower(unaccent(...))`). Because it is immutable, PostgreSQL can index it: a GIN trigram index (`pg_trgm`) on `norm(name)` serves both fuzzy matches (`%`) and substring matches (`LIKE`). Results are ranked by exact match, then prefix match, then trigram similarity.
 
@@ -238,7 +241,7 @@ The same query feeds both formats. With `format=geojson`, the endpoint wraps the
 Endpoints use an `asyncpg` connection pool injected through FastAPI dependencies. Queries are plain, parameterised SQL in a single module, so it is clear what each endpoint runs, with no ORM in between. Responses are typed with Pydantic models, which also drive the OpenAPI docs.
 
 **Uniform errors.**
-Exception handlers turn every `HTTPException` and validation error into the same `{"error": {...}}` envelope, keeping headers such as `Retry-After`. Clients can switch on a stable `code` instead of parsing messages.
+Exception handlers turn every `HTTPException`, validation error and domain error into the same `{"error": {...}}` envelope, keeping headers such as `Retry-After`. Clients can switch on a stable `code` instead of parsing messages.
 
 **HTTP caching with ETags.**
 The dataset rarely changes, so a middleware hashes each successful `/v1` response into an `ETag` and adds `Cache-Control: public, max-age=86400`. A client that sends the ETag back in `If-None-Match` gets an empty `304 Not Modified`, which saves bandwidth and lets browsers and CDNs cache responses. Errors and `/health` are never cached.
@@ -268,11 +271,11 @@ The data is versioned in [`data/`](data/) as clean CSV files, produced by two on
 pip install -r requirements-dev.txt
 pytest tests/unit           # unit tests, no database needed
 docker compose up -d db
-pytest --cov                # 62 tests (unit + integration) + coverage report
+pytest --cov                # 69 tests (unit + integration) + coverage report
 ruff check . && ruff format --check .
 ```
 
-Unit tests cover the GeoJSON conversion and the caching middleware in isolation, with no database. Integration tests call the real endpoints against a real PostGIS database rather than mocks. Coverage is reported to [Codecov](https://codecov.io/gh/oussamaalouatelmzoury/spain-postal-api) on every push, and CI fails if it drops below 85%.
+Unit tests cover the services, the GeoJSON conversion and the caching middleware in isolation, with no database. Integration tests call the real endpoints against a real PostGIS database rather than mocks. Coverage is reported to [Codecov](https://codecov.io/gh/oussamaalouatelmzoury/spain-postal-api) on every push, and CI fails if it drops below 85%.
 
 GitHub Actions runs the linter, the formatting check and the full test suite with coverage against a PostGIS service container on every push and pull request. Dependabot keeps pip packages, GitHub Actions and the Docker base image up to date.
 
@@ -281,6 +284,7 @@ GitHub Actions runs the linter, the formatting check and the full test suite wit
 | v1 — Node.js + Express + MySQL | v2 — FastAPI + asyncpg + PostGIS |
 | --- | --- |
 | SQL built by string interpolation: **SQL injection** (`x' OR '1'='1` returned every town) | Parameterised queries only, with a test proving the attack is harmless |
+| SQL, HTTP and formatting mixed in each route handler | Routers, services and SQL in separate layers |
 | Coordinates lookup by **exact equality**: almost never matched | True **nearest-town** search and reverse geocoding with distances |
 | Accent- and case-sensitive `LIKE '%name%'` | Indexed trigram search, accent- and case-insensitive, typo-tolerant |
 | JSON only | JSON or GeoJSON, ready to draw on a map |
@@ -290,7 +294,7 @@ GitHub Actions runs the linter, the formatting check and the full test suite wit
 | Latitude and longitude **swapped** in the data | Fixed during migration and covered by a test |
 | No street data | 156,510 streets and localities from Correos |
 | Inconsistent errors, no limits, no logs | Uniform error format, rate limiting, structured logs |
-| No tests | 62 unit and integration tests in CI, coverage tracked on Codecov |
+| No tests | 69 unit and integration tests in CI, coverage tracked on Codecov |
 | DB password and certificates committed to the repo | Configuration from environment variables only |
 
 ## Deployment
@@ -307,7 +311,9 @@ The live demo runs on free tiers, no credit card required:
 ```text
 app/
 ├── main.py          # App, OpenAPI metadata, middleware, lifespan, /health
-├── routers/v1.py    # Versioned /v1 endpoints
+├── routers/v1.py    # Versioned /v1 endpoints (HTTP only)
+├── services/        # Business logic: provinces, towns, postal codes, streets
+├── exceptions.py    # Domain errors (NotFoundError)
 ├── queries.py       # All SQL, parameterised
 ├── schemas.py       # Pydantic response models
 ├── schema.sql       # Tables, constraints, indexes, extensions
